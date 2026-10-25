@@ -936,12 +936,12 @@ async function deleteSelectedHardlinks() {
 .file-header { min-height: 48px; }
 .file-card { padding: 14px 16px; border-bottom: 1px solid var(--border-light); }
 .file-card:last-child { border-bottom: 0; }
-.file-top { align-items: flex-start; justify-content: space-between; gap: 12px; }
-.file-info { gap: 8px; min-width: 0; flex: 1; }
+.file-top { flex-direction: column; align-items: stretch; gap: 8px; }
+.file-info { gap: 8px; min-width: 0; width: 100%; }
 .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-name-button { border: 0; padding: 0; background: transparent; color: var(--text-primary); text-align: left; font: inherit; cursor: pointer; }
+.file-name-button { flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; color: var(--text-primary); text-align: left; font: inherit; cursor: pointer; }
 .file-name-button:hover { color: var(--q-primary); }
-.file-ops { display: flex; flex-wrap: wrap; gap: 2px; flex-shrink: 0; justify-content: flex-end; }
+.file-ops { display: flex; flex-wrap: nowrap; gap: 2px; min-width: 0; overflow-x: auto; justify-content: flex-start; }
 .recognition-loading { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding-left: 30px; color: var(--text-secondary); font-size: 12px; }
 .empty-state { min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-secondary); }
 .empty-state.compact { min-height: 120px; }
