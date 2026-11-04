@@ -241,7 +241,7 @@ const scraperVisible = ref(false)
 const scraperTab = ref('nfo')
 const scriptVisible = ref(false)
 const scriptTab = ref('css')
-const scriptForm = reactive({ css: '', javascript: '' })
+const scriptForm = ref({ css: '', javascript: '' })
 const scriptLoading = ref(false)
 const scriptSaving = ref(false)
 const releaseGroupsVisible = ref(false)
@@ -339,8 +339,8 @@ async function openScript() {
   try {
     const res = await getSystemConfig('CustomScript')
     if (res.code === 0 && res.value) {
-      scriptForm.css = (res.value.css as string) || ''
-      scriptForm.javascript = (res.value.javascript as string) || ''
+      scriptForm.value.css = (res.value.css as string) || ''
+      scriptForm.value.javascript = (res.value.javascript as string) || ''
     }
   } catch {
     modal.error('加载自定义脚本失败')
@@ -352,7 +352,7 @@ async function openScript() {
 async function saveScript() {
   scriptSaving.value = true
   try {
-    const res = await doAction<{ code: number; msg?: string }>('save_user_script', { css: scriptForm.css, javascript: scriptForm.javascript })
+    const res = await doAction<{ code: number; msg?: string }>('save_user_script', { css: scriptForm.value.css, javascript: scriptForm.value.javascript })
     if (res.code === 0) {
       modal.success('保存成功')
       scriptVisible.value = false
