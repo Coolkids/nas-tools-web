@@ -105,6 +105,16 @@ export function truncateRsshistory(): Promise<TruncateResult> {
   return doAction<TruncateResult>('truncate_rsshistory', {})
 }
 
+export interface ClearSearchHistoryResult extends TruncateResult {
+  deleted_tasks?: number
+  deleted_results?: number
+  skipped_tasks?: number
+}
+
+export function clearSearchHistory(): Promise<ClearSearchHistoryResult> {
+  return doAction<ClearSearchHistoryResult>('clear_search_history', {})
+}
+
 export interface NameTestError {
   name: string
   recognition_status?: string

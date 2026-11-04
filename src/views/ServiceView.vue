@@ -14,6 +14,7 @@ import {
   getSchedulerJobs,
   truncateBlacklist,
   truncateRsshistory,
+  clearSearchHistory,
   nameTest,
   netTest,
   type NameTestData,
@@ -249,6 +250,8 @@ function buildServices(config: AppConfig): ServiceItem[] {
   list.push({ id: 'douban', name: '豆瓣想看', type: 'scheduler', interval: doubanInterval ? `${doubanInterval} 小时` : '未启用', state: !!doubanInterval })
   list.push({ id: 'blacklist', name: '清理转移缓存', type: 'manual', interval: '手动', state: false })
   list.push({ id: 'rsshistory', name: '清理RSS缓存', type: 'manual', interval: '手动', state: false })
+  list.push({ id: 'search_history_cleanup', name: '手动清理资源搜索记录', type: 'manual',
+    interval: '清理历史任务及结果，保留运行中或排队中的任务', state: false })
   return list
 }
 
@@ -276,13 +279,19 @@ async function runService(service: ServiceItem) {
       ? '清理文件整理缓存后，已转移过的文件允许重新转移（包括识别错误的文件），是否确认？'
       : service.id === 'rsshistory'
         ? '清理 RSS 缓存后，已订阅下载但未入库的资源可能会被重新下载，是否确认？'
-        : ''
+        : service.id === 'search_history_cleanup'
+          ? '将清理资源搜索历史任务及对应搜索结果，保留正在运行或排队中的任务。清理后查看历史结果需重新搜索，是否确认？'
+          : ''
     if (!message) return
     if (!await modal.confirm(message)) return
     actionBusy.value = service.id
     try {
-      const response = service.id === 'blacklist' ? await truncateBlacklist() : await truncateRsshistory()
-      if (response.code === 0) modal.success(service.id === 'blacklist' ? '文件缓存清理完成' : 'RSS 缓存清理完成')
+      const response = service.id === 'search_history_cleanup'
+        ? await clearSearchHistory()
+        : service.id === 'blacklist' ? await truncateBlacklist() : await truncateRsshistory()
+      if (response.code === 0) modal.success(response.msg || (service.id === 'search_history_cleanup'
+        ? '资源搜索记录清理完成'
+        : service.id === 'blacklist' ? '文件缓存清理完成' : 'RSS 缓存清理完成'))
       else modal.error(response.msg || '清理失败')
     } catch (error) {
       modal.error(error instanceof Error ? error.message : '清理失败')
