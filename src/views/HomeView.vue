@@ -161,7 +161,7 @@ async function syncMediaLibrary() {
 
       <nav class="full shortcuts" aria-label="快捷入口">
         <RouterLink v-for="action in shortcuts" :key="action.to" :to="action.to">
-          <q-icon :name="action.icon" size="20px" aria-hidden="true" />{{ action.label }}
+          <q-icon :name="action.icon" size="20px" aria-hidden="true" /><span>{{ action.label }}</span>
         </RouterLink>
       </nav>
 
@@ -235,7 +235,7 @@ async function syncMediaLibrary() {
 dt, .muted, .speed, .remaining, small, th { color: var(--text-secondary); }
 dd { margin: 4px 0 0; font-size: clamp(1.35rem, 2.5cqi, 2rem); line-height: 1.25; font-weight: 600; }
 a { color: var(--q-primary); text-decoration: none; }
-a:hover { text-decoration: underline; }
+a:hover, .shortcuts a:hover > span { text-decoration: underline; }
 .task { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 28%); align-items: center; gap: 8px 12px; padding-block: 8px; color: inherit; }
 .filename, .speed { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .speed { text-align: end; font-size: .8125rem; }
@@ -246,6 +246,7 @@ a:hover { text-decoration: underline; }
 .remaining { margin-top: 10px; flex-wrap: wrap; font-size: .8125rem; }
 .shortcuts { display: grid; grid-template-columns: repeat(4, 1fr); }
 .shortcuts a { display: flex; justify-content: center; align-items: center; min-height: 44px; gap: 8px; color: inherit; }
+.shortcuts a:hover { text-decoration: none; }
 .shortcuts .q-icon { color: var(--q-primary); }
 .scroll-area { max-block-size: 20rem; overflow: auto; margin: 0; padding: 0; }
 table { width: 100%; border-collapse: collapse; text-align: end; }
