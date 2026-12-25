@@ -97,19 +97,20 @@ function stateLabel(state: string) {
   return stateOptions.find(option => state && option.value === state)?.label || '状态未知'
 }
 
-function episodeText(item: RssMediaItem) {
+function episodeText(item: RssMediaItem, compact = false) {
   if (props.type === 'TV') {
     if (!item.total || item.total <= 0) return ''
     if (item.lack == null) return '共 ' + item.total + ' 集'
-    return Math.max(0, item.total - item.lack) + ' / ' + item.total + ' 集'
+    const done = Math.max(0, item.total - item.lack)
+    return compact ? done + '/' + item.total : done + ' / ' + item.total + ' 集'
   }
   return item.total_ep && item.current_ep ? `${item.current_ep}/${item.total_ep}` : ''
 }
 
-function filterSummary(item: RssMediaItem) {
+function filterSummary(item: RssMediaItem, poster = false) {
   return [
     item.filter_rule && String(item.filter_rule) !== '0' ? ruleName(item.filter_rule) : '',
-    item.filter_restype, item.filter_pix, item.filter_team, item.fuzzy_match ? '模糊匹配' : ''
+    item.filter_restype, item.filter_pix, poster ? item.search_sites?.join(' / ') : item.filter_team, item.fuzzy_match ? '模糊匹配' : ''
   ].filter(Boolean).join(' · ')
 }
 
@@ -162,7 +163,37 @@ onMounted(() => { void loadFilterRules(); void load() })
       <template v-if="items.length">没有匹配的订阅<q-btn flat color="primary" label="清空筛选" @click="clearFilters" /></template>
       <template v-else>{{ emptyDescription }}<q-btn outline color="primary" label="新增订阅" @click="addDialogVisible = true" /></template>
     </div>
-    <div v-else-if="filteredItems.length" :class="layout">
+    <div v-else-if="filteredItems.length && layout === 'grid'" class="grid">
+      <article v-for="item in filteredItems" :key="item.id" class="subscription">
+        <img v-if="item.image || item.poster" class="backdrop" :src="item.image || item.poster" alt="" loading="lazy" @error="($event.target as HTMLImageElement).hidden = true" />
+        <PosterPreview class="thumb" :src="item.poster || item.image" :alt="item.name" loading="lazy">
+          <template #empty><q-icon name="movie" size="32px" /></template>
+          <template #error><q-icon name="broken_image" /></template>
+        </PosterPreview>
+        <div class="info">
+          <div class="badges">
+            <span v-if="item.year">{{ item.year }}</span>
+            <span class="badge" :class="{ running: item.state === 'R' }">{{ stateLabel(item.state) }}</span>
+            <span v-if="item.season && item.season !== 'S00'" class="badge">{{ item.season }}</span>
+            <span v-if="episodeText(item)" class="badge episodes">{{ episodeText(item, true) }}</span>
+            <span v-if="item.over_edition" class="badge">洗版</span>
+          </div>
+          <button type="button" class="name" :title="item.name" @click="openDetail(item)">{{ item.name }}</button>
+          <div v-if="item.filter_team" class="line" :title="item.filter_team">{{ item.filter_team }}</div>
+          <div class="line" :title="filterSummary(item, true)">{{ filterSummary(item, true) }}</div>
+        </div>
+        <q-btn flat round icon="more_horiz" class="more" :aria-label="item.name + '的更多操作'">
+          <q-menu><q-list>
+            <q-item clickable v-close-popup @click="openDetail(item)"><q-item-section>查看详情</q-item-section></q-item>
+            <q-item clickable v-close-popup @click="openEdit(item.id)"><q-item-section>编辑订阅</q-item-section></q-item>
+          </q-list></q-menu>
+        </q-btn>
+        <p v-if="item.overview" class="overview">{{ item.overview }}</p>
+        <q-linear-progress v-if="type === 'TV' && item.total && item.total > 0 && item.lack != null"
+          class="progress" :value="progressOf(item) / 100" size="5px" color="primary" track-color="white" :aria-label="item.name + '订阅进度'" />
+      </article>
+    </div>
+    <div v-else-if="filteredItems.length" class="list">
       <article v-for="item in filteredItems" :key="item.id">
         <PosterPreview class="poster" :src="item.poster || item.image" :alt="item.name" loading="lazy">
           <template #empty><q-icon name="movie" size="24px" /></template>
@@ -206,8 +237,8 @@ onMounted(() => { void loadFilterRules(); void load() })
 .toolbar .q-select { min-width: 8rem; }
 .muted { color: var(--text-secondary); font-size: .8125rem; }
 .empty-state { display: grid; justify-items: center; gap: 12px; padding-block: 56px; }
-.list, .grid article { border: 1px solid var(--border-subtle); background: var(--surface); border-radius: 12px; }
-article { display: grid; gap: 8px 18px; align-items: center; padding: 12px 18px; min-width: 0; }
+.list { border: 1px solid var(--border-subtle); background: var(--surface); border-radius: 12px; }
+.list article { display: grid; gap: 8px 18px; align-items: center; padding: 12px 18px; min-width: 0; }
 .list article { grid-template-columns: 52px minmax(0, 1.6fr) minmax(0, 1fr) 10rem auto; }
 .list article + article { border-top: 1px solid var(--border-subtle); }
 .poster { display: grid; place-items: center; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; border-radius: 7px; background: var(--surface-muted); }
@@ -215,20 +246,41 @@ article { display: grid; gap: 8px 18px; align-items: center; padding: 12px 18px;
 .name, .rules { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name { color: inherit; background: none; border: 0; padding: 0; cursor: pointer; max-width: 100%; font: inherit; font-weight: 600; font-size: 1rem; line-height: 1.6; }
 .meta { margin-top: 3px; gap: 6px; }
-.grid .rules:empty, .list .rules:empty { display: none; }
+.list .rules:empty { display: none; }
 .list .status { grid-column: 4; }
 .status { gap: 6px; font-size: .8125rem; color: var(--q-primary); justify-content: space-between; }
 .actions { gap: 0; }
 .actions .q-btn { min-height: 44px; padding-inline: 10px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
-.grid article { display: flex; flex-direction: column; align-items: stretch; padding: 10px; gap: 6px; }
-.grid .status { margin-block-start: auto; }
-@supports (grid-template-rows: subgrid) {
-  .grid article { display: grid; grid-row: span 5; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; }
-  .grid .status { grid-row: 4; align-self: start; margin-block-start: 0; }
-  .grid .actions { grid-row: 5; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: 16px; }
+.subscription {
+  position: relative; isolation: isolate; overflow: hidden; min-width: 0; min-height: 236px;
+  display: grid; grid-template-columns: 100px minmax(0, 1fr); grid-template-rows: auto 1fr;
+  gap: 18px 14px; padding: 18px 16px 20px; border-radius: 6px;
+  background: #233045; color: white; content-visibility: auto; contain-intrinsic-block-size: auto 198px;
 }
-.grid .actions { justify-content: space-between; }
+.backdrop, .subscription::before { position: absolute; inset: 0; width: 100%; height: 100%; }
+.backdrop { z-index: -2; object-fit: cover; filter: blur(12px); transform: scale(1.15); }
+.subscription::before { content: ''; z-index: -1; background: linear-gradient(120deg, rgb(7 13 25 / 66%), rgb(10 16 29 / 60%) 55%, rgb(6 10 19 / 80%)); }
+.thumb { width: 100%; aspect-ratio: 4 / 5; align-self: start; display: grid; place-items: center; overflow: hidden; background: #ffffff15; z-index: 1; }
+.info { min-width: 0; }
+.badges { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding-right: 31px; font-size: .8125rem; }
+.badge { padding: 2px 5px; border-radius: 4px; background: #ffffff30; }
+.running { background: #326f48; }
+.episodes { background: #344e97; }
+.subscription .name { margin-block: 8px 4px; font-size: 1.125rem; line-height: 1.4; text-align: start; }
+.subscription .name::after { content: ''; position: absolute; inset: 0; }
+.subscription .name:focus-visible::after { outline: 2px solid white; outline-offset: -4px; }
+.line { color: #f0f2f7; font-size: .8125rem; line-height: 1.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more { position: absolute; top: 8px; right: 6px; min-width: 44px; min-height: 44px; z-index: 1; }
+.overview { grid-column: 1 / -1; align-self: end; margin: 0; color: #edf0f6; font-size: .8125rem; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.progress { position: absolute; inset-inline: 0; bottom: 0; pointer-events: none; }
+.progress :deep(.q-linear-progress__track) { opacity: .88; }
+@container (max-width: 24rem) {
+  .subscription { grid-template-columns: 26% minmax(0, 1fr); gap: 12px; padding: 14px 12px 18px; min-height: 208px; }
+  .subscription .name { font-size: 1rem; }
+  .more { top: 4px; right: 2px; }
+  .badges { font-size: .75rem; gap: 4px; }
+}
 @container (max-width: 52rem) {
   .list article { grid-template-columns: 66px minmax(0, 1fr) auto; gap: 4px 10px; padding: 12px; }
   .list .poster { grid-row: 1 / 4; }
@@ -241,8 +293,7 @@ article { display: grid; gap: 8px 18px; align-items: center; padding: 12px 18px;
   .toolbar .q-field { min-width: 0; }
   .toolbar .q-btn-group { justify-self: end; }
   .toolbar :deep(.q-btn) { padding-inline: 6px; min-height: 44px; }
-  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .grid .actions .q-btn { padding-inline: 6px; }
+  .grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .list .actions .q-btn { padding-inline: 6px; }
 }
 </style>
