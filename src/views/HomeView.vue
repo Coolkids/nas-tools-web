@@ -82,7 +82,7 @@ const days = computed(() => {
   if (!data) return []
   const movies = new Map(data.MovieChartLabels.map((date, i) => [date, Number(data.MovieNums[i]) || 0]))
   const series = new Map(data.TvChartLabels.map((date, i) => [date, i]))
-  return [...new Set([...movies.keys(), ...series.keys()])].sort().reverse().map(date => {
+  return [...new Set([...movies.keys(), ...series.keys()])].sort().map(date => {
     const i = series.get(date)
     const movie = movies.get(date) ?? 0
     const tv = i == null ? 0 : Number(data.TvNums[i]) || 0
@@ -90,7 +90,17 @@ const days = computed(() => {
     return { date, movie, tv, anime, total: movie + tv + anime }
   })
 })
-const maxDay = computed(() => Math.max(1, ...days.value.map(day => day.total)))
+const categories = [
+  { key: 'movie', label: '电影' },
+  { key: 'tv', label: '剧集' },
+  { key: 'anime', label: '动漫' }
+] as const
+const tickStep = computed(() => Math.ceil(Math.max(1, ...days.value.map(day => day.total)) / 4))
+const axisMax = computed(() => tickStep.value * 4)
+const totals = computed(() => days.value.reduce((sum, day) => ({
+  movie: sum.movie + day.movie, tv: sum.tv + day.tv,
+  anime: sum.anime + day.anime, total: sum.total + day.total
+}), { movie: 0, tv: 0, anime: 0, total: 0 }))
 
 async function syncMediaLibrary() {
   if (mediaSyncStarting.value) return
@@ -157,18 +167,45 @@ async function syncMediaLibrary() {
 
       <OverviewSection title="转移统计" :state="stats.state" :empty="days.length ? '' : '近 30 天暂无转移记录'" @retry="stats.reload">
         <template #action><span class="muted">近 30 天</span></template>
-        <div class="scroll-area" tabindex="0" role="region" aria-label="每日转移数量">
-          <table>
-            <thead><tr><th>日期</th><th>电影</th><th>剧集</th><th>动漫</th><th>合计</th></tr></thead>
-            <tbody>
-              <tr v-for="day in days" :key="day.date">
-                <th scope="row" :title="day.date">{{ day.date.slice(5) }}</th>
-                <td>{{ day.movie }}</td><td>{{ day.tv }}</td><td>{{ day.anime }}</td>
-                <td><div class="total"><q-linear-progress rounded :value="day.total / maxDay" aria-hidden="true" />{{ day.total }}</div></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <figure class="trend">
+          <figcaption>
+            <strong>合计 {{ totals.total }}</strong>
+            <span v-for="item in categories" :key="item.key">
+              <i :class="item.key" />{{ item.label }} {{ totals[item.key] }}
+            </span>
+          </figcaption>
+          <div class="plot">
+            <div class="axis" aria-hidden="true">
+              <span v-for="n in [4, 3, 2, 1, 0]" :key="n">{{ n * tickStep }}</span>
+            </div>
+            <div class="bars">
+              <div v-for="(day, index) in days" :key="day.date" class="day" tabindex="0" role="img"
+                :aria-label="day.date + '，合计 ' + day.total + '，电影 ' + day.movie + '，剧集 ' + day.tv + '，动漫 ' + day.anime">
+                <div class="stack" :style="{ height: day.total / axisMax * 100 + '%' }">
+                  <span v-if="days.length <= 5" class="count">{{ day.total }}</span>
+                  <i v-for="item in categories" :key="item.key" :class="item.key" :style="{ flexGrow: day[item.key] }" />
+                </div>
+                <span v-if="index === days.length - 1 || (index % Math.ceil(days.length / 4) === 0 && days.length - 1 - index >= days.length / 5)"
+                  class="date">{{ day.date.slice(5) }}</span>
+                <q-tooltip>{{ day.date }} · 合计 {{ day.total }}<br>电影 {{ day.movie }}　剧集 {{ day.tv }}　动漫 {{ day.anime }}</q-tooltip>
+              </div>
+            </div>
+          </div>
+          <details>
+            <summary>每日明细</summary>
+            <div class="scroll-area">
+              <table aria-label="每日转移数量">
+                <thead><tr><th>日期</th><th>电影</th><th>剧集</th><th>动漫</th><th>合计</th></tr></thead>
+                <tbody>
+                  <tr v-for="day in days" :key="day.date">
+                    <th scope="row">{{ day.date.slice(5) }}</th>
+                    <td>{{ day.movie }}</td><td>{{ day.tv }}</td><td>{{ day.anime }}</td><td>{{ day.total }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </figure>
       </OverviewSection>
 
       <OverviewSection title="播放历史" :state="history.state" :empty="history.data?.result?.length ? '' : '暂无播放记录'" @retry="history.reload">
@@ -205,7 +242,7 @@ a:hover { text-decoration: underline; }
 .task .q-linear-progress { grid-column: 1 / -1; }
 .capacity { margin-block: 16px; overflow-wrap: anywhere; }
 .capacity strong { font-size: 1.25rem; }
-.remaining, .total { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.remaining { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .remaining { margin-top: 10px; flex-wrap: wrap; font-size: .8125rem; }
 .shortcuts { display: grid; grid-template-columns: repeat(4, 1fr); }
 .shortcuts a { display: flex; justify-content: center; align-items: center; min-height: 44px; gap: 8px; color: inherit; }
@@ -215,7 +252,23 @@ table { width: 100%; border-collapse: collapse; text-align: end; }
 th, td { padding: 9px 4px; font-weight: 400; white-space: nowrap; }
 th:first-child { text-align: start; }
 thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
-.total .q-linear-progress { flex: 1; min-width: 24px; }
+.trend { margin: 0; }
+.trend figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.trend strong { margin-inline-end: auto; font-size: 1.125rem; }
+.trend figcaption i { display: inline-block; width: 10px; height: 10px; margin-inline-end: 6px; border-radius: 3px; }
+.movie { background: #3656ce; }
+.tv { background: #9582d8; }
+.anime { background: #8dbbfa; }
+.plot { display: flex; gap: 10px; height: 12rem; margin: 36px 0 32px; font-size: .8125rem; }
+.axis { display: flex; flex-direction: column; justify-content: space-between; text-align: end; color: var(--text-secondary); line-height: 0; }
+.bars { display: flex; flex: 1; padding-inline: 16px; background: repeating-linear-gradient(to top, var(--border-subtle) 0 1px, transparent 1px 25%); border-top: 1px solid var(--border-subtle); }
+.day { flex: 1; position: relative; display: flex; justify-content: center; align-items: end; }
+.stack { position: relative; display: flex; flex-direction: column-reverse; width: min(72%, 52px); }
+.stack i { flex-basis: 0; }
+.count, .date { position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.count { bottom: calc(100% + 4px); font-weight: 600; }
+.date { top: calc(100% + 6px); color: var(--text-secondary); }
+.trend summary { cursor: pointer; color: var(--q-primary); padding-block: 10px; }
 li, tbody tr { border-block-start: 1px solid var(--border-subtle); }
 li { display: flex; gap: 10px; padding-block: 10px; overflow-wrap: anywhere; }
 li .q-icon { flex: none; color: var(--text-secondary); }
