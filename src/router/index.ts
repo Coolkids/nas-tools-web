@@ -276,7 +276,8 @@ const routes: RouteRecordRaw[] = [
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
-  scrollBehavior() {
+  scrollBehavior(to, from) {
+    if (to.name === 'mediafile' && from.name === 'mediafile') return false
     return { top: 0 }
   }
 })

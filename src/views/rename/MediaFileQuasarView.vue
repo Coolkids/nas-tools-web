@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { doAction } from '@/api'
 import PageHeader from '@/components/PageHeader.vue'
 import NameTestResult from '@/components/NameTestResult.vue'
@@ -8,6 +8,7 @@ import PosterPreview from '@/components/PosterPreview.vue'
 import { useModalStore } from '@/stores/modal'
 import { nameTest, type NameTestData, type NameTestError } from '@/api/system'
 import { getConfig } from '@/api/config'
+import { createTransferTask } from '@/api/transferTasks'
 
 interface FileItem {
   path: string
@@ -20,6 +21,7 @@ interface FileItem {
 interface SubPathResult {
   code: number
   msg?: string
+  message?: string
   count?: number
   data?: FileItem[]
 }
@@ -30,6 +32,7 @@ interface TreeData {
   isLeaf: boolean
   path: string
   lazy?: boolean
+  children?: TreeData[]
 }
 
 interface DownloadDirItem {
@@ -40,16 +43,25 @@ interface DownloadDirItem {
   label: string
 }
 
-import { createTransferTask } from '@/api/transferTasks'
-
 const modal = useModalStore()
 const route = useRoute()
+const router = useRouter()
+let initialDirectory = '/'
+let directoryHistoryId = 0
+let sourceLocationRequest = 0
 const loading = ref(false)
 const currentDir = ref('/')
 const pathInput = ref('/')
 const files = ref<FileItem[]>([])
 const treeNodes = ref<TreeData[]>([])
-const selectedTreePath = ref('')
+const expandedTreePaths = ref(['/'])
+const treeError = ref('')
+const pathVisible = ref(false)
+const treeVisible = ref(false)
+const directoryLoaded = ref(false)
+const pendingDirectory = ref('')
+const directoryError = ref<{ path: string; message: string; code?: number } | null>(null)
+const directoryOffsets = new Map<string, number>()
 
 function getParentDir(p: string): string {
   const idx = p.lastIndexOf('/')
@@ -60,11 +72,16 @@ function getParentDir(p: string): string {
 const defaultTransferMode = ref('copy')
 
 onMounted(async () => {
+  void loadRootTree()
   window.addEventListener('transfer-source', locateTransferSource)
   window.addEventListener('transfer-finished', refreshTransferredDirectory)
   const state = window.history.state
   if (state?.transferDir) {
-    await focusTransferSource(state.transferDir, state.transferSource)
+    await focusTransferSource(state.transferDir, state.transferSource, false)
+    return
+  }
+  if (typeof state?.fileDirectory === 'string' && route.query.folder) {
+    await load(state.fileDirectory)
     return
   }
   const queryPath = route.query.path as string
@@ -98,7 +115,7 @@ onBeforeUnmount(() => {
 function refreshTransferredDirectory(event: Event) {
   const task = (event as CustomEvent<{ source: string; return_dir: string }>).detail
   if (!loading.value && [task.source, task.return_dir].includes(currentDir.value)) {
-    void load(currentDir.value, true)
+    void load(currentDir.value)
   }
 }
 
@@ -107,111 +124,170 @@ function locateTransferSource(event: Event) {
   void focusTransferSource(task.return_dir, task.focus_path || task.source)
 }
 
-async function focusTransferSource(directory: string, source: string) {
-  await load(directory)
+async function focusTransferSource(directory: string, source: string, recordHistory = true) {
+  const locationRequest = ++sourceLocationRequest
+  let candidate = directory
+  let loaded = await navigateDirectory(candidate, recordHistory)
+  while (!loaded && locationRequest === sourceLocationRequest &&
+    directoryError.value?.path === candidate && directoryError.value?.code === 404 && candidate !== '/') {
+    const parent = getParentDir(candidate.replace(/[\\/]+$/, ''))
+    if (parent === candidate) break
+    candidate = parent
+    loaded = await navigateDirectory(candidate, recordHistory)
+  }
+  if (!loaded || locationRequest !== sourceLocationRequest) return
+  if (candidate !== directory) modal.info('来源目录已移动，已打开可访问的上级目录')
   await nextTick()
   const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-file-path]'))
   const row = rows.find(candidate => candidate.dataset.filePath === source && candidate.getClientRects().length)
-  row?.focus()
-  row?.scrollIntoView({ block: 'nearest' })
+  if (row) {
+    row.querySelector<HTMLButtonElement>('.file-name-button')?.focus({ preventScroll: true })
+    row.scrollIntoView({ block: 'nearest' })
+  } else if (candidate === directory && source !== directory) {
+    modal.info('该文件已不在此目录，已打开任务的来源目录')
+  }
 }
 
 async function loadTreeChildren(parentPath: string): Promise<TreeData[]> {
+  const res = await doAction<SubPathResult>('get_sub_path', { dir: parentPath, filter: 'ONLYDIR', strict_directory: true })
+  if (res.code !== 0) throw new Error(res.msg || res.message || '读取子目录失败')
+  return (res.data ?? []).map(dir => ({
+    id: dir.path,
+    label: dir.name,
+    path: dir.path,
+    isLeaf: false,
+    lazy: true
+  }))
+}
+
+async function loadRootTree() {
+  treeError.value = ''
   try {
-    const res = await doAction<SubPathResult>('get_sub_path', { dir: parentPath, filter: 'ONLYDIR' })
-    if (res.code === 0 && res.data) {
-      return Promise.all(
-        res.data.map(async (d) => {
-          let isLeaf = false
-          try {
-            const sub = await doAction<SubPathResult>('get_sub_path', { dir: d.path, filter: 'ONLYDIR' })
-            isLeaf = !(sub.code === 0 && sub.data && sub.data.length > 0)
-          } catch {
-            isLeaf = true
-          }
-          return {
-            id: d.path,
-            label: d.name,
-            path: d.path,
-            isLeaf,
-            lazy: !isLeaf
-          }
-        })
-      )
-    }
-  } catch {
-    // ignore
+    const children = await loadTreeChildren('/')
+    treeNodes.value = [{ id: '/', label: '根目录', path: '/', isLeaf: false, children }]
+  } catch (error) {
+    treeError.value = error instanceof Error ? error.message : '读取目录树失败'
   }
-  return []
 }
 
 async function treeLazyLoad(details: { node: TreeData; done: (data: TreeData[]) => void; fail: () => void }) {
   try {
     details.done(await loadTreeChildren(details.node.path))
-  } catch {
+  } catch (error) {
     details.fail()
+    modal.error(error instanceof Error ? error.message : '读取子目录失败')
   }
 }
 
 function handleTreeSelect(path: string | null) {
-  if (path) load(path, true)
+  if (path) void navigateDirectory(path)
 }
 
 let directoryRequestId = 0
 
-async function load(dir?: string, fromTree = false) {
-  const target = dir || currentDir.value
+async function load(dir = currentDir.value): Promise<boolean> {
+  const target = dir.trim() ? dir : '/'
   const requestId = ++directoryRequestId
+  const previous = currentDir.value
   loading.value = true
+  pendingDirectory.value = target
+  directoryError.value = null
   try {
-    const res = await doAction<SubPathResult>('get_sub_path', { dir: target, filter: 'ONLYDIR|MEDIAFILE|SUBFILE' })
-    if (requestId !== directoryRequestId) return
-    if (res.code === 0) {
-      files.value = res.data || []
-      currentDir.value = target
-      pathInput.value = target
-      if (!fromTree) selectedTreePath.value = ''
-      const children = await loadTreeChildren(target)
-      if (requestId === directoryRequestId) treeNodes.value = children
-    } else {
-      modal.error(res.msg || '获取文件列表失败')
+    const res = await doAction<SubPathResult>('get_sub_path', { dir: target, filter: 'ONLYDIR|MEDIAFILE|SUBFILE', strict_directory: true })
+    if (requestId !== directoryRequestId) return false
+    if (res.code !== 0) {
+      directoryError.value = { path: target, message: res.msg || res.message || '获取文件列表失败', code: res.code }
+      return false
     }
-  } catch (e) {
-    if (requestId === directoryRequestId) modal.error(e instanceof Error ? e.message : '获取文件列表失败')
+    if (previous === target) {
+      const remaining = new Set((res.data ?? []).map(file => file.path))
+      files.value.filter(file => !remaining.has(file.path)).forEach(file => clearRecognition(file.path))
+    } else {
+      directoryOffsets.set(previous, window.scrollY)
+    }
+    files.value = res.data ?? []
+    currentDir.value = target
+    pathInput.value = target
+    if (!directoryLoaded.value) initialDirectory = target
+    directoryLoaded.value = true
+    if (previous !== target) {
+      await nextTick()
+      if (requestId === directoryRequestId) window.scrollTo(0, directoryOffsets.get(target) ?? 0)
+    }
+    return requestId === directoryRequestId
+  } catch (error) {
+    if (requestId === directoryRequestId) {
+      directoryError.value = { path: target, message: error instanceof Error ? error.message : '获取文件列表失败' }
+    }
+    return false
   } finally {
     if (requestId === directoryRequestId) loading.value = false
   }
 }
 
 const breadcrumbs = computed(() => {
-  const parts = currentDir.value.split('/').filter(Boolean)
+  const path = currentDir.value.replace(/\\/g, '/')
+  const drive = /^[A-Za-z]:/.exec(path)?.[0]
+  const parts = (drive ? path.slice(drive.length) : path).split('/').filter(Boolean)
   const crumbs = [{ name: '根目录', path: '/' }]
-  let acc = ''
-  for (const p of parts) {
-    acc += '/' + p
-    crumbs.push({ name: p, path: acc })
+  let accumulated = drive ?? ''
+  if (drive) crumbs.push({ name: drive, path: drive + '/' })
+  for (const part of parts) {
+    accumulated += '/' + part
+    crumbs.push({ name: part, path: accumulated })
   }
   return crumbs
 })
 
+watch(() => route.query.folder, () => {
+  if (route.name !== 'mediafile') return
+  const target = route.query.folder && typeof window.history.state?.fileDirectory === 'string'
+    ? window.history.state.fileDirectory : initialDirectory
+  if (target !== currentDir.value || (loading.value && pendingDirectory.value !== target)) void load(target)
+})
+
+async function navigateDirectory(path: string, recordHistory = true): Promise<boolean> {
+  const previous = currentDir.value
+  if (!await load(path)) return false
+  if (recordHistory && previous !== currentDir.value) {
+    await router.push({
+      name: 'mediafile',
+      query: { ...route.query, folder: `${Date.now().toString(36)}-${++directoryHistoryId}` },
+      state: { fileDirectory: currentDir.value }
+    })
+  }
+  return true
+}
+
 function goPath(path: string) {
-  load(path)
+  void navigateDirectory(path)
 }
 
 function parentDir() {
-  load(getParentDir(currentDir.value))
+  const parent = breadcrumbs.value[breadcrumbs.value.length - 2]
+  if (parent) void navigateDirectory(parent.path)
 }
 
-function goInput() {
-  load(pathInput.value)
+const visibleBreadcrumbs = computed(() => {
+  const items = breadcrumbs.value
+  return items.length > 3 ? [items[0], { name: '…', path: '' }, ...items.slice(-2)] : items
+})
+
+function openPath() {
+  pathInput.value = currentDir.value
+  pathVisible.value = true
+}
+
+async function navigateFromPath(path: string) {
+  if (await navigateDirectory(path)) pathVisible.value = false
 }
 
 async function copyPath() {
   try {
-    await navigator.clipboard.writeText(pathInput.value)
+    await navigator.clipboard.writeText(currentDir.value)
     modal.success('路径已复制')
   } catch {
-    modal.info(`路径复制失败，请手动复制：\n${pathInput.value}`)
+    modal.info('无法访问剪贴板，可手动选中并复制完整路径')
   }
 }
 
@@ -219,13 +295,12 @@ function isDir(f: FileItem): boolean {
   return !f.ext || f.type === 'dir'
 }
 
-const fileItems = computed(() => files.value.filter((f) => !isDir(f)))
-const mobileItems = computed(() =>
+const directoryItems = computed(() =>
   [...files.value].sort((a, b) => Number(isDir(b)) - Number(isDir(a)))
 )
 
 function clickItem(f: FileItem) {
-  if (isDir(f)) load(f.path)
+  if (isDir(f)) void navigateDirectory(f.path)
   else openFileDetails(f)
 }
 
@@ -258,25 +333,40 @@ function detailRename() {
 const renameVisible = ref(false)
 const renameTarget = ref('')
 const renameNewName = ref('')
+const renameOriginal = ref('')
+const renameLoading = ref(false)
+const renameError = ref('')
 
 function openRename(f: FileItem) {
   renameTarget.value = f.path
   renameNewName.value = f.name
+  renameOriginal.value = f.name
+  renameError.value = ''
   renameVisible.value = true
 }
 
 async function doRename() {
-  if (!renameNewName.value) return modal.warning('请填写新文件名')
-  renameVisible.value = false
-  const res = await doAction<{ code: number; msg?: string }>('rename_file', {
-    path: renameTarget.value,
-    name: renameNewName.value
-  })
-  if (res.code === 0) {
+  if (renameLoading.value) return
+  renameError.value = ''
+  if (!renameNewName.value.trim() || /[\\/]/.test(renameNewName.value) || ['.', '..'].includes(renameNewName.value)) {
+    renameError.value = '请输入文件名，不能包含目录分隔符'
+    return
+  }
+  renameLoading.value = true
+  try {
+    const res = await doAction<{ code: number; msg?: string }>('rename_file', {
+      path: renameTarget.value,
+      name: renameNewName.value
+    })
+    if (res.code !== 0) throw new Error(res.msg || '重命名失败')
+    clearRecognition(renameTarget.value)
+    renameVisible.value = false
     modal.success('重命名成功')
-    load()
-  } else {
-    modal.error(res.msg || '重命名失败')
+    void load()
+  } catch (error) {
+    renameError.value = error instanceof Error ? error.message : '重命名失败'
+  } finally {
+    renameLoading.value = false
   }
 }
 
@@ -286,24 +376,29 @@ async function deleteFile(f: FileItem) {
   const res = await doAction<{ code: number; msg?: string }>('delete_files', { files: [f.path] })
   if (res.code === 0) {
     modal.success('删除成功')
-    load()
+    clearRecognition(f.path)
+    if (!await load() && directoryError.value?.code === 404) {
+      await navigateDirectory(getParentDir(currentDir.value))
+    }
   } else {
     modal.error(res.msg || '删除失败')
   }
 }
 
+const subtitleLoading = reactive<Record<string, boolean>>({})
+
 async function downloadSubtitle(f: FileItem) {
-  modal.showLoading('下载字幕中...')
+  if (subtitleLoading[f.path]) return
+  subtitleLoading[f.path] = true
   try {
     const res = await doAction<{ code: number; msg?: string }>('download_subtitle', { path: f.path, name: f.name })
-    if (res.code === 0) {
-      modal.success(res.msg || '下载字幕成功')
-      load()
-    } else {
-      modal.error(res.msg || '下载字幕失败')
-    }
+    if (res.code !== 0) throw new Error(res.msg || '下载字幕失败')
+    modal.success(res.msg || '字幕已下载')
+    if (getParentDir(f.path) === currentDir.value) void load()
+  } catch (error) {
+    modal.error(error instanceof Error ? error.message : '下载字幕失败')
   } finally {
-    modal.hideLoading()
+    delete subtitleLoading[f.path]
   }
 }
 
@@ -311,7 +406,14 @@ const nameTestLoading = ref<Record<string, boolean>>({})
 const nameTestResults = reactive<Record<string, NameTestData | NameTestError>>({})
 const nameTestRequests = reactive<Record<string, number>>({})
 
+function clearRecognition(path: string) {
+  nameTestRequests[path] = (nameTestRequests[path] ?? 0) + 1
+  delete nameTestResults[path]
+  delete nameTestLoading.value[path]
+}
+
 async function doNameTest(f: FileItem) {
+  if (nameTestLoading.value[f.path]) return
   const key = f.path
   nameTestLoading.value[key] = true
   const requestId = (nameTestRequests[key] || 0) + 1
@@ -324,7 +426,7 @@ async function doNameTest(f: FileItem) {
     if (requestId !== nameTestRequests[key]) return
     nameTestResults[key] = { name: error instanceof Error ? error.message : '识别请求失败' }
   } finally {
-    nameTestLoading.value[key] = false
+    if (requestId === nameTestRequests[key]) nameTestLoading.value[key] = false
   }
 }
 
@@ -356,6 +458,32 @@ const transferEpFormat = ref('')
 const transferEpDetails = ref('')
 const transferEpOffset = ref('')
 const transferLoading = ref(false)
+const transferReview = ref(false)
+const transferError = ref('')
+const transferInitial = ref('')
+const transferDraft = computed(() => JSON.stringify([
+  transferPath.value, transferOutPath.value, transferSyncmod.value, transferType.value,
+  transferTmdb.value, transferSeason.value, transferMinFilesize.value, transferEpFormat.value,
+  transferEpDetails.value, transferEpOffset.value
+]))
+
+onBeforeRouteLeave(async () => {
+  if (transferLoading.value || (!transferVisible.value && !tmdbSearchVisible.value)
+    || transferDraft.value === transferInitial.value) return true
+  return modal.confirm('离开文件管理将放弃本次整理的修改。', '放弃整理草稿')
+})
+
+async function cancelTransfer() {
+  if (transferLoading.value) return
+  if (transferReview.value) {
+    transferReview.value = false
+    transferError.value = ''
+    return
+  }
+  if (transferDraft.value !== transferInitial.value &&
+    !await modal.confirm('放弃本次整理的修改？', '放弃整理草稿')) return
+  transferVisible.value = false
+}
 const transferModes = [
   { label: '硬链接', value: 'link' },
   { label: '软链接', value: 'softlink' },
@@ -397,6 +525,9 @@ function resetTransfer(path: string) {
   transferEpFormat.value = ''
   transferEpDetails.value = ''
   transferEpOffset.value = ''
+  transferReview.value = false
+  transferError.value = ''
+  transferInitial.value = transferDraft.value
   transferVisible.value = true
 }
 
@@ -409,11 +540,22 @@ function openTransferAll() {
 }
 
 async function doTransfer() {
-  if (!transferPath.value) return modal.warning('输入路径不能为空')
-  if (transferMinFilesize.value && !/^\d+$/.test(transferMinFilesize.value.trim())) return modal.warning('最小文件大小必须为非负整数，单位为 MB')
-  if (transferEpDetails.value && !/^\d{1,5}([,-]\d{1,5})?$/.test(transferEpDetails.value)) return modal.warning('起始集/终止集格式错误')
-  if (transferEpOffset.value && !/^-?\d{1,5}$/.test(transferEpOffset.value)) return modal.warning('集数偏移格式错误')
-  if ((transferEpDetails.value || transferEpOffset.value) && !transferEpFormat.value) return modal.warning('集数定位必须填写{ep}格式')
+  if (transferLoading.value) return
+  transferError.value = ''
+  if (!transferPath.value.trim()) transferError.value = '请输入来源路径'
+  else if (transferTmdb.value && !/^[1-9]\d*$/.test(transferTmdb.value.trim())) transferError.value = 'TMDB ID 必须为正整数'
+  else if (transferMinFilesize.value && !/^\d+$/.test(transferMinFilesize.value.trim())) transferError.value = '最小文件大小必须为非负整数，单位为 MB'
+  else if (transferEpDetails.value && !/^\d{1,5}([,-]\d{1,5})?$/.test(transferEpDetails.value)) transferError.value = '起始集或终止集格式错误'
+  else if (transferEpOffset.value && !/^-?\d{1,5}$/.test(transferEpOffset.value)) transferError.value = '集数偏移必须为整数'
+  else if ((transferEpDetails.value || transferEpOffset.value) && !transferEpFormat.value.includes('{ep}')) transferError.value = '设置集数范围或偏移时，定位格式必须包含 {ep}'
+  if (transferError.value) return
+
+  if (!transferReview.value) {
+    transferReview.value = true
+    await nextTick()
+    document.getElementById('transfer-review-heading')?.focus()
+    return
+  }
   const params: Record<string, string> = {
     inpath: transferPath.value,
     syncmod: transferSyncmod.value,
@@ -426,7 +568,6 @@ async function doTransfer() {
   if (transferEpFormat.value) params.episode_format = transferEpFormat.value
   if (transferEpDetails.value) params.episode_details = transferEpDetails.value
   if (transferEpOffset.value) params.episode_offset = transferEpOffset.value
-  if (transferLoading.value) return
   const payload = JSON.stringify(params)
   if (!transferRequestId || transferRequestParams !== payload) {
     transferRequestId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
@@ -439,7 +580,7 @@ async function doTransfer() {
     transferVisible.value = false
     modal.success('整理任务已受理')
   } catch (error) {
-    modal.error(error instanceof Error ? error.message : '提交整理失败')
+    transferError.value = error instanceof Error ? error.message : '提交整理失败'
   } finally {
     transferLoading.value = false
   }
@@ -482,7 +623,8 @@ async function doHardlinkSearch() {
       files: hardlinkPendingFiles.value,
       dir: hardlinkDir.value
     })
-    if (res.code === 0 && res.data && Object.keys(res.data).length > 0) {
+    if (res.code !== 0) throw new Error('查询硬链接失败')
+    if (res.data && Object.keys(res.data).length > 0) {
       hardlinkResults.value = res.data
       hardlinkSelected.value = new Set()
     } else {
@@ -490,9 +632,10 @@ async function doHardlinkSearch() {
       modal.success('查询成功，但未找到硬链接文件')
       hardlinkVisible.value = false
     }
-  } catch {
-    modal.error('查询硬链接失败')
+  } catch (error) {
+    modal.error(error instanceof Error ? error.message : '查询硬链接失败')
     hardlinkVisible.value = false
+    hardlinkSearchDirVisible.value = true
   } finally {
     hardlinkLoading.value = false
   }
@@ -512,6 +655,8 @@ const tmdbSearchVisible = ref(false)
 const tmdbSearchKeyword = ref('')
 const tmdbSearchResults = ref<TmdbSearchItem[]>([])
 const tmdbSearchSelected = ref('')
+const tmdbSearchStatus = ref<'idle' | 'loading' | 'ready' | 'failed'>('idle')
+let tmdbSearchRequest = 0
 
 function tmdbSearchKey(item: TmdbSearchItem) {
   return `${item.type}:${item.tmdb_id}`
@@ -521,21 +666,27 @@ function searchTmdb() {
   tmdbSearchKeyword.value = ''
   tmdbSearchResults.value = []
   tmdbSearchSelected.value = ''
+  tmdbSearchStatus.value = 'idle'
   transferVisible.value = false
   tmdbSearchVisible.value = true
 }
 
 async function doTmdbSearch() {
-  if (!tmdbSearchKeyword.value) return modal.warning('请输入名称')
+  const keyword = tmdbSearchKeyword.value.trim()
+  if (!keyword) return
+  const requestId = ++tmdbSearchRequest
+  tmdbSearchStatus.value = 'loading'
+  tmdbSearchSelected.value = ''
   try {
     const res = await doAction<{ code: number; result: TmdbSearchItem[] }>('search_media_infos', {
-      keyword: tmdbSearchKeyword.value,
-      searchtype: 'tmdb',
-      type: transferType.value
+      keyword, searchtype: 'tmdb', type: transferType.value
     })
-    tmdbSearchResults.value = res.code === 0 ? res.result || [] : []
+    if (requestId !== tmdbSearchRequest) return
+    if (res.code !== 0) throw new Error('TMDB 查询失败')
+    tmdbSearchResults.value = res.result ?? []
+    tmdbSearchStatus.value = 'ready'
   } catch {
-    tmdbSearchResults.value = []
+    if (requestId === tmdbSearchRequest) tmdbSearchStatus.value = 'failed'
   }
 }
 
@@ -556,6 +707,7 @@ function confirmTmdbSearch() {
 }
 
 function cancelTmdbSearch() {
+  tmdbSearchRequest += 1
   tmdbSearchVisible.value = false
   transferVisible.value = true
 }
@@ -595,7 +747,7 @@ function invertHardlinkSelect() {
 async function deleteSelectedHardlinks() {
   const selected = Array.from(hardlinkSelected.value)
   if (selected.length === 0) return modal.warning('没有硬链接文件被选中')
-  const ok = await modal.confirm('即将删除所有选中的硬链接文件，如文件所在目录已没有其它媒体文件则目录也将被删除，是否确认？', '删除硬链接')
+  const ok = await modal.confirm(`即将删除 ${selected.length} 个选中的硬链接文件。没有其他媒体文件的目录也可能被删除，是否确认？`, '删除硬链接')
   if (!ok) return
   const res = await doAction<{ code: number; msg?: string }>('delete_files', { files: selected })
   if (res.code === 0) {
@@ -609,129 +761,152 @@ async function deleteSelectedHardlinks() {
 
 <template>
   <div class="mediafile page-shell">
-    <PageHeader title="文件管理" description="浏览媒体目录、识别、转移、重命名、删除、字幕与硬链接查询">
+    <PageHeader title="文件管理">
       <template #actions>
-        <q-btn v-if="!$q.screen.lt.sm" outline color="primary" icon="arrow_upward" label="上级目录" @click="parentDir" />
-        <q-btn v-if="!$q.screen.lt.sm" outline color="primary" icon="upload" label="转移当前目录" @click="openTransferAll" />
-        <q-btn v-if="!$q.screen.lt.sm" outline color="primary" icon="link" label="查询当前目录硬链接" @click="openHardlinkAll" />
-        <q-btn-dropdown v-else outline color="primary" icon="more_horiz" label="更多" auto-close>
-          <q-list separator>
-            <q-item clickable @click="parentDir"><q-item-section avatar><q-icon name="arrow_upward" /></q-item-section><q-item-section>上级目录</q-item-section></q-item>
-            <q-item clickable @click="openTransferAll"><q-item-section avatar><q-icon name="upload" /></q-item-section><q-item-section>转移当前目录</q-item-section></q-item>
-            <q-item clickable @click="openHardlinkAll"><q-item-section avatar><q-icon name="link" /></q-item-section><q-item-section>查询当前目录硬链接</q-item-section></q-item>
+        <q-btn flat icon="refresh" label="刷新" :loading="loading && pendingDirectory === currentDir" @click="load()" />
+        <q-btn-dropdown outline color="primary" label="目录操作" auto-close>
+          <q-list>
+            <q-item clickable @click="openTransferAll"><q-item-section>转移当前目录</q-item-section></q-item>
+            <q-item clickable @click="openHardlinkAll"><q-item-section>查询当前目录硬链接</q-item-section></q-item>
           </q-list>
         </q-btn-dropdown>
-        <q-btn unelevated color="primary" icon="refresh" label="刷新" @click="load()" />
       </template>
     </PageHeader>
 
-    <q-card flat bordered class="path-card">
-      <q-input v-model="pathInput" outlined dense label="当前目录路径" placeholder="输入路径后按 Enter 前往" @keyup.enter="goInput">
-        <template #prepend><q-icon name="folder_open" /></template>
-        <template #append><q-btn flat dense round icon="content_copy" aria-label="复制完整路径" @click="copyPath"><q-tooltip>复制完整路径</q-tooltip></q-btn><q-btn flat dense round icon="arrow_forward" aria-label="前往" @click="goInput"><q-tooltip>前往目录</q-tooltip></q-btn></template>
-      </q-input>
-      <q-breadcrumbs class="crumbs" active-color="primary">
-        <q-breadcrumbs-el
-          v-for="(crumb, idx) in breadcrumbs"
-          :key="crumb.path"
-          :label="crumb.name"
-          :icon="idx === 0 ? 'home' : 'folder'"
-          class="crumb-link"
-          @click="goPath(crumb.path)"
-        />
-      </q-breadcrumbs>
-    </q-card>
+    <section class="path-card" aria-label="当前目录">
+      <q-btn flat round icon="arrow_upward" aria-label="上一级" :disable="currentDir === '/'" @click="parentDir" />
+      <nav class="path-crumbs" aria-label="目录层级">
+        <ol>
+          <li v-for="(crumb, index) in visibleBreadcrumbs" :key="crumb.path">
+            <q-icon v-if="index" name="chevron_right" aria-hidden="true" />
+            <q-btn v-if="crumb.path === ''" flat dense label="…" aria-label="查看中间目录" @click="openPath" />
+            <span v-else-if="crumb.path === currentDir" aria-current="location">{{ crumb.name }}</span>
+            <q-btn v-else flat dense no-caps :label="crumb.name" @click="goPath(crumb.path)" />
+          </li>
+        </ol>
+      </nav>
+      <q-btn flat icon="account_tree" label="目录树" class="compact-tree-trigger" @click="treeVisible = true" />
+      <q-btn flat icon="folder_open" label="查看路径" @click="openPath" />
+    </section>
 
-    <div v-if="$q.screen.lt.sm" class="mobile-file-panel">
-      <q-card flat bordered>
-        <q-card-section class="list-header file-header">
-          <div class="section-title"><q-icon name="folder_open" color="primary" />目录与文件 <span class="muted">{{ mobileItems.length }} 项</span></div>
-        </q-card-section>
-        <q-separator />
-        <q-inner-loading :showing="loading"><q-spinner color="primary" size="42px" /></q-inner-loading>
-        <q-card-section v-if="mobileItems.length === 0" class="empty-state">
-          <q-icon name="folder_open" size="48px" color="grey-5" />
-          <div>目录为空</div>
-        </q-card-section>
-        <div v-for="row in mobileItems" :key="row.path" :data-file-path="row.path" tabindex="-1" class="mobile-item" :class="{ 'is-directory': isDir(row) }">
-          <button class="mobile-item-main" type="button" :title="row.path" @click="clickItem(row)">
-            <q-icon :name="isDir(row) ? 'folder' : 'description'" :color="isDir(row) ? 'warning' : 'grey-7'" size="22px" />
-            <span class="mobile-item-name">{{ row.name }}</span>
-            <q-badge v-if="row.size && !isDir(row)" color="grey-3" text-color="grey-8">{{ row.size }}</q-badge>
-            <q-icon v-if="isDir(row)" name="chevron_right" color="grey-6" size="20px" />
-            <q-tooltip>{{ isDir(row) ? '打开目录' : '查看文件详情' }}：{{ row.path }}</q-tooltip>
-          </button>
-          <div v-if="!isDir(row)" class="mobile-item-actions">
-            <q-btn flat dense round color="primary" icon="handyman" :loading="nameTestLoading[row.path]" :disable="nameTestLoading[row.path]" aria-label="识别" @click.stop="doNameTest(row)"><q-tooltip>识别</q-tooltip></q-btn>
-            <q-btn flat dense round color="primary" icon="upload" aria-label="转移" @click.stop="openTransfer(row)"><q-tooltip>转移</q-tooltip></q-btn>
-            <q-btn flat dense round color="primary" icon="subtitles" aria-label="字幕" @click.stop="downloadSubtitle(row)"><q-tooltip>字幕</q-tooltip></q-btn>
-            <q-btn flat dense round color="primary" icon="link" aria-label="硬链接" @click.stop="openHardlink(row)"><q-tooltip>硬链接</q-tooltip></q-btn>
-            <q-btn flat dense round color="primary" icon="edit" aria-label="重命名" @click.stop="openRename(row)"><q-tooltip>重命名</q-tooltip></q-btn>
-            <q-btn flat dense round color="negative" icon="delete" aria-label="删除" @click.stop="deleteFile(row)"><q-tooltip>删除</q-tooltip></q-btn>
-          </div>
-          <div v-if="nameTestLoading[row.path]" class="recognition-loading"><q-spinner-dots color="primary" size="20px" /><span>{{ nameTestResults[row.path] ? '上次结果 · 正在重新识别' : '正在识别…' }}</span></div>
-          <NameTestResult v-else-if="nameTestResults[row.path]" :result="nameTestResults[row.path]" :input="row.name" :source="row.path" compact @open-details="openNameResult(row)" />
-        </div>
-      </q-card>
+    <q-banner v-if="directoryError" class="directory-error" aria-live="polite" inline-actions>
+      {{ directoryError.message }} · {{ directoryError.path }}
+      <template #action><q-btn flat label="重试" @click="load(directoryError.path)" /></template>
+    </q-banner>
+    <div class="directory-progress" role="status">
+      <template v-if="loading">正在读取 {{ pendingDirectory }}</template>
     </div>
 
-    <div v-else class="split-layout">
-      <q-card flat bordered class="dir-panel">
-        <q-card-section class="list-header">
-          <div class="section-title"><q-icon name="folder" color="warning" />目录</div>
-          <q-btn flat dense color="primary" icon="arrow_upward" label="上级" @click="parentDir" />
-        </q-card-section>
-        <q-separator />
-        <q-card-section class="tree-body">
-          <q-tree
-            v-model:selected="selectedTreePath"
-            :nodes="treeNodes"
-            node-key="id"
-            label-key="label"
-            no-connectors
-            selected-color="primary"
-            no-nodes-label="空目录"
-            @update:selected="handleTreeSelect"
-            @lazy-load="treeLazyLoad"
-          >
+    <div class="file-browser">
+      <section class="dir-panel" aria-labelledby="file-tree-title">
+        <h2 id="file-tree-title" class="browser-heading">目录</h2>
+        <div class="tree-body">
+          <p v-if="treeError" class="muted">{{ treeError }} <q-btn flat label="重试" @click="loadRootTree" /></p>
+          <q-tree v-else v-model:expanded="expandedTreePaths" :selected="currentDir" :nodes="treeNodes"
+            node-key="id" no-connectors selected-color="primary"
+            @update:selected="handleTreeSelect" @lazy-load="treeLazyLoad">
             <template #default-header="prop">
-              <div class="tree-node"><q-icon name="folder" color="warning" /><span>{{ prop.node.label }}</span></div>
+              <div class="tree-node"><q-icon name="folder" aria-hidden="true" /><span>{{ prop.node.label }}</span></div>
+            </template>
+          </q-tree>
+        </div>
+      </section>
+
+      <section class="file-panel" aria-labelledby="file-list-title" :aria-busy="loading">
+        <header class="browser-heading file-heading">
+          <h2 id="file-list-title">目录与文件</h2>
+          <span v-if="directoryLoaded" class="muted">{{ directoryItems.length }} 项</span>
+        </header>
+        <div v-if="loading && !directoryLoaded" class="directory-skeleton" aria-hidden="true">
+          <q-skeleton v-for="row in 4" :key="row" type="rect" height="44px" />
+        </div>
+        <div v-else-if="directoryLoaded && !directoryItems.length" class="empty-state">此目录没有可显示的文件或子目录</div>
+        <ul v-else class="file-list">
+          <li v-for="row in directoryItems" :key="row.path" class="file-card" :data-file-path="row.path" tabindex="-1">
+            <div class="file-top">
+              <button class="file-name-button" type="button" @click="clickItem(row)">
+                <q-icon :name="isDir(row) ? 'folder' : 'description'" size="22px" aria-hidden="true" />
+                <span>{{ row.name }}</span>
+                <q-icon v-if="isDir(row)" name="chevron_right" aria-hidden="true" />
+              </button>
+              <span v-if="!isDir(row) && row.size" class="file-size">{{ row.size }}</span>
+              <span v-if="subtitleLoading[row.path]" class="muted" role="status">正在下载字幕…</span>
+              <div v-if="!isDir(row)" class="file-ops">
+                <q-btn flat color="primary" icon="handyman" label="识别" :loading="nameTestLoading[row.path]" @click="doNameTest(row)" />
+                <q-btn flat color="primary" icon="upload" label="转移" class="wide-transfer-action" @click="openTransfer(row)" />
+                <q-btn flat round icon="more_horiz" :aria-label="`更多操作：${row.name}`">
+                  <q-menu>
+                    <q-list class="file-menu" aria-label="文件操作">
+                      <q-item-label header>{{ row.name }}</q-item-label>
+                      <q-item clickable v-close-popup @click="openTransfer(row)"><q-item-section>转移</q-item-section></q-item>
+                      <q-item clickable v-close-popup :disable="subtitleLoading[row.path]" @click="downloadSubtitle(row)">
+                        <q-item-section>{{ subtitleLoading[row.path] ? '正在下载字幕…' : '下载字幕' }}</q-item-section>
+                      </q-item>
+                      <q-item clickable v-close-popup @click="openHardlink(row)"><q-item-section>查询硬链接</q-item-section></q-item>
+                      <q-item clickable v-close-popup @click="openRename(row)"><q-item-section>重命名</q-item-section></q-item>
+                      <q-separator />
+                      <q-item clickable v-close-popup class="text-negative" @click="deleteFile(row)"><q-item-section>删除文件</q-item-section></q-item>
+                    </q-list>
+                  </q-menu>
+                </q-btn>
+              </div>
+            </div>
+            <div v-if="nameTestLoading[row.path]" class="recognition-loading" role="status">
+              <q-spinner-dots color="primary" size="20px" />
+              <span>{{ nameTestResults[row.path] ? '上次结果 · 正在重新识别' : '正在识别…' }}</span>
+            </div>
+            <NameTestResult v-if="nameTestResults[row.path]" :result="nameTestResults[row.path]" :input="row.name"
+              :source="row.path" compact @open-details="openNameResult(row)" />
+          </li>
+        </ul>
+      </section>
+    </div>
+
+    <q-dialog v-model="treeVisible">
+      <q-card class="dialog-card">
+        <q-card-section class="dialog-title">
+          <h2 class="dialog-heading">目录树</h2>
+          <q-btn flat round icon="close" aria-label="关闭目录树" v-close-popup />
+        </q-card-section>
+        <q-card-section class="tree-body">
+          <p v-if="treeError" class="muted">{{ treeError }} <q-btn flat label="重试" @click="loadRootTree" /></p>
+          <q-tree v-else v-model:expanded="expandedTreePaths" :selected="currentDir" :nodes="treeNodes"
+            node-key="id" no-connectors selected-color="primary"
+            @update:selected="async path => { if (path && await navigateDirectory(path)) treeVisible = false }"
+            @lazy-load="treeLazyLoad">
+            <template #default-header="prop">
+              <div class="tree-node"><q-icon name="folder" aria-hidden="true" /><span>{{ prop.node.label }}</span></div>
             </template>
           </q-tree>
         </q-card-section>
       </q-card>
+    </q-dialog>
 
-      <q-card flat bordered class="file-panel">
-        <q-card-section class="list-header file-header">
-          <div class="section-title"><q-icon name="description" color="primary" />文件 <span class="muted">{{ fileItems.length }} 个</span></div>
+    <q-dialog v-model="pathVisible" :maximized="$q.screen.lt.sm">
+      <q-card class="dialog-card">
+        <q-card-section class="dialog-title">
+          <h2 class="dialog-heading">目录路径</h2>
+          <q-btn v-close-popup flat round icon="close" aria-label="关闭路径面板" />
         </q-card-section>
-        <q-separator />
-        <q-inner-loading :showing="loading"><q-spinner color="primary" size="42px" /></q-inner-loading>
-        <q-card-section v-if="fileItems.length === 0" class="empty-state">
-          <q-icon name="folder_open" size="48px" color="grey-5" />
-          <div>没有文件</div>
+        <q-card-section class="dialog-body">
+          <nav aria-label="完整目录层级">
+            <ol class="path-levels">
+              <li v-for="crumb in breadcrumbs" :key="crumb.path">
+                <span v-if="crumb.path === currentDir" aria-current="location">{{ crumb.name }}</span>
+                <q-btn v-else flat no-caps :label="crumb.name" @click="navigateFromPath(crumb.path)" />
+              </li>
+            </ol>
+          </nav>
+          <p class="full-directory-path">{{ currentDir }}</p>
+          <q-btn flat icon="content_copy" label="复制完整路径" @click="copyPath" />
+          <q-form class="path-entry" @submit.prevent="navigateFromPath(pathInput)">
+            <q-input v-model="pathInput" outlined label="输入路径前往" :rules="[value => Boolean(value.trim()) || '请输入目录路径']" />
+            <q-btn unelevated color="primary" label="前往" type="submit" :loading="loading" />
+          </q-form>
+          <p v-if="directoryError" class="directory-error" role="alert">{{ directoryError.message }}</p>
         </q-card-section>
-        <div v-for="row in fileItems" :key="row.path" :data-file-path="row.path" tabindex="-1" class="file-card">
-          <div class="file-top">
-            <div class="file-info">
-              <q-icon name="description" color="grey-7" size="22px" />
-              <button class="file-name file-name-button" type="button" :title="row.path" @click="openFileDetails(row)">{{ row.name }}<q-tooltip>查看文件详情：{{ row.path }}</q-tooltip></button>
-              <q-badge v-if="row.size" color="grey-3" text-color="grey-8">{{ row.size }}</q-badge>
-            </div>
-            <div class="file-ops">
-              <q-btn flat dense color="primary" icon="handyman" label="识别" :loading="nameTestLoading[row.path]" :disable="nameTestLoading[row.path]" @click="doNameTest(row)" />
-              <q-btn flat dense color="primary" icon="upload" label="转移" @click="openTransfer(row)" />
-              <q-btn flat dense color="primary" icon="subtitles" label="字幕" @click="downloadSubtitle(row)" />
-              <q-btn flat dense color="primary" icon="link" label="硬链接" @click="openHardlink(row)" />
-              <q-btn flat dense color="primary" icon="edit" label="重命名" @click="openRename(row)" />
-              <q-btn flat dense color="negative" icon="delete" label="删除" @click="deleteFile(row)" />
-            </div>
-          </div>
-          <div v-if="nameTestLoading[row.path]" class="recognition-loading"><q-spinner-dots color="primary" size="20px" /><span>{{ nameTestResults[row.path] ? '上次结果 · 正在重新识别' : '正在识别…' }}</span></div>
-          <NameTestResult v-else-if="nameTestResults[row.path]" :result="nameTestResults[row.path]" :input="row.name" :source="row.path" compact @open-details="openNameResult(row)" />
-        </div>
       </q-card>
-    </div>
+    </q-dialog>
 
     <q-dialog v-model="nameResultVisible" :maximized="$q.screen.lt.sm" :full-width="!$q.screen.lt.sm">
       <q-card class="name-result-dialog result-dialog-card">
@@ -752,7 +927,7 @@ async function deleteSelectedHardlinks() {
         <q-card-section v-if="selectedFile" class="file-detail-body">
           <div class="detail-heading"><q-icon name="description" color="primary" size="28px" /><div class="detail-name" :title="selectedFile.name">{{ selectedFile.name }}</div></div>
           <div class="detail-grid"><div><span class="field-label">完整路径</span><span class="detail-value" :title="selectedFile.path">{{ selectedFile.path }}</span></div><div><span class="field-label">大小</span><span class="detail-value">{{ selectedFile.size || '未返回' }}</span></div><div><span class="field-label">类型</span><span class="detail-value">{{ selectedFile.ext || selectedFile.type || '未返回' }}</span></div></div>
-          <NameTestResult v-if="selectedNameResult?.path === selectedFile.path && selectedNameTestResult" :result="selectedNameTestResult" :input="selectedFile.name" :source="selectedFile.path" compact @open-details="openNameResult(selectedFile)" />
+          <NameTestResult v-if="nameTestResults[selectedFile.path]" :result="nameTestResults[selectedFile.path]" :input="selectedFile.name" :source="selectedFile.path" compact @open-details="openNameResult(selectedFile)" />
           <div v-else class="detail-recognition-hint"><q-icon name="info_outline" /><span>可在此查看文件信息，或直接开始名称识别。</span></div>
         </q-card-section>
         <q-separator />
@@ -761,13 +936,35 @@ async function deleteSelectedHardlinks() {
     </q-dialog>
 
     <q-dialog v-model="transferVisible" :maximized="$q.screen.lt.sm" persistent>
-      <q-card class="dialog-card wide-dialog">
-        <q-card-section class="dialog-title"><div class="text-h6">自定义识别转移</div><q-btn v-close-popup flat round dense icon="close" /></q-card-section>
+      <q-card class="dialog-card wide-dialog transfer-dialog">
+        <q-card-section class="dialog-title">
+          <h2 class="dialog-heading">{{ transferReview ? '核对整理任务' : '自定义识别转移' }}</h2>
+          <q-btn flat round icon="close" :aria-label="transferReview ? '返回编辑' : '关闭整理表单'"
+            :disable="transferLoading" @click="cancelTransfer" />
+        </q-card-section>
         <q-separator />
         <q-form @submit.prevent="doTransfer">
           <q-card-section class="dialog-body">
-            <q-input v-model="transferPath" outlined dense label="输入路径" required class="q-mb-md" />
-            <q-input v-model="transferOutPath" outlined dense label="输出路径" placeholder="留空则转移至媒体库" class="q-mb-md" />
+            <div v-if="transferError" class="directory-error" role="alert">{{ transferError }}</div>
+            <div v-if="transferReview" class="transfer-review">
+              <h3 id="transfer-review-heading" tabindex="-1">确认来源、目标与整理方式</h3>
+              <dl>
+                <dt>来源</dt><dd>{{ transferPath }}</dd>
+                <dt>目标</dt><dd>{{ transferOutPath || '按媒体库配置整理' }}</dd>
+                <dt>转移方式</dt><dd>{{ transferModes.find(mode => mode.value === transferSyncmod)?.label }}</dd>
+                <dt>媒体类型</dt><dd>{{ transferTypeOptions.find(type => type.value === transferType)?.label }}</dd>
+                <template v-if="transferTmdb"><dt>TMDB ID</dt><dd>{{ transferTmdb }}</dd></template>
+                <template v-if="transferSeason"><dt>季数</dt><dd>{{ transferSeason }}</dd></template>
+                <template v-if="transferMinFilesize"><dt>最小文件大小</dt><dd>{{ transferMinFilesize }} MB</dd></template>
+                <template v-if="transferEpFormat"><dt>集数定位</dt><dd>{{ transferEpFormat }}</dd></template>
+                <template v-if="transferEpDetails"><dt>集数范围</dt><dd>{{ transferEpDetails }}</dd></template>
+                <template v-if="transferEpOffset"><dt>集数偏移</dt><dd>{{ transferEpOffset }}</dd></template>
+              </dl>
+              <p>手动整理可能覆盖媒体库中匹配的文件。提交后可在整理任务浮窗查看结果。</p>
+            </div>
+            <template v-else>
+            <q-input v-model="transferPath" outlined dense label="来源路径" required class="q-mb-md" />
+            <q-input v-model="transferOutPath" outlined dense label="目标目录" placeholder="留空则转移至媒体库" class="q-mb-md" />
             <q-select v-model="transferSyncmod" outlined dense label="转移方式" :options="transferModes" emit-value map-options class="q-mb-md" />
             <div class="transfer-type-selector q-mb-md">
               <span class="transfer-type-label">类型</span>
@@ -780,10 +977,11 @@ async function deleteSelectedHardlinks() {
                   :color="transferType === option.value ? 'primary' : 'grey-4'"
                   :text-color="transferType === option.value ? 'primary' : 'grey-8'"
                   :class="{ 'is-selected': transferType === option.value }"
+                  :aria-pressed="transferType === option.value"
                   class="transfer-type-button"
                   @click="selectTransferType(option.value)"
                 >
-                  <img :src="option.icon" :alt="option.label" class="transfer-type-icon" />
+                  <img :src="option.icon" alt="" class="transfer-type-icon" />
                   <span>{{ option.label }}</span>
                 </q-btn>
               </div>
@@ -791,64 +989,48 @@ async function deleteSelectedHardlinks() {
             <q-input v-model="transferTmdb" outlined dense label="TMDB ID" placeholder="留空自动识别" class="q-mb-md">
               <template #append><q-btn flat dense color="primary" label="查询" @click="searchTmdb" /></template>
             </q-input>
-            <div class="form-row">
-              <q-select v-if="transferType !== 'MOV'" v-model="transferSeason" outlined dense label="季" :options="seasonOptions" emit-value map-options />
-              <q-input v-model="transferMinFilesize" outlined dense label="最小文件大小" placeholder="留空使用默认值" />
-            </div>
-            <template v-if="transferType !== 'MOV'">
-              <q-banner v-if="$q.screen.lt.sm" dense rounded class="bg-blue-1 text-primary q-mt-md episode-help-mobile">
-                <q-expansion-item dense :default-opened="false" icon="info_outline" label="集定位说明" class="episode-help-expansion">
-                  <div class="episode-help q-pa-sm">
-                    <div class="episode-help-summary">三个字段都不填时，使用默认识别。</div>
-                    <ol>
-                      <li><code>{ep}</code>：标定集数位置，例如：<code>(BD)十二国記 第45話「東の海神 西の滄海 五章」(1440x1080 x264-10bpp flac).mkv</code>。此处可以填 <code>(BD)十二国記 第{ep}話{a}(1440x1080 x264-10bpp flac).mkv</code>；<code>ep</code> 表示集，<code>a</code> 表示理解成一个变量。</li>
-                      <li><code>起始集[, 终止集]</code>：裁定处理集数范围。如果输入是文件，输出就是单个文件；如果输入是目录，输出可以根据填的值批量识别。例如 <code>1</code> 表示第一集，<code>2,4</code> 只取第 2 集到第 4 集，<code>1-2</code> 表示第 1-2 集。</li>
-                      <li>集数偏移：例如 <code>ep</code> 定位出集数是 11，实际是第 1 集，此处填 <code>-10</code>。</li>
-                    </ol>
+            <q-select v-if="transferType !== 'MOV'" v-model="transferSeason" outlined dense label="季" :options="seasonOptions" emit-value map-options />
+            <q-expansion-item icon="tune" label="高级选项" class="transfer-advanced">
+              <div class="advanced-fields">
+                <q-input v-model="transferMinFilesize" outlined label="最小文件大小（MB）" hint="留空使用默认值，填 0 则不按大小筛选" />
+                <template v-if="transferType !== 'MOV'">
+                  <q-input v-model="transferEpFormat" outlined label="集数定位格式" hint="例如 S{season}E{ep}，其中 {ep} 表示集号" />
+                  <div class="form-row">
+                    <q-input v-model="transferEpDetails" outlined label="起始集与终止集" hint="如 1、1,2 或 1-2" />
+                    <q-input v-model="transferEpOffset" outlined label="集数偏移" hint="如识别为第 11 集、实际为第 1 集，填 -10" />
                   </div>
-                </q-expansion-item>
-              </q-banner>
-              <div v-else class="episode-help-desktop q-mt-md" aria-label="集定位说明">
-                <q-icon name="info_outline" color="primary" size="22px" />
-                <span>集定位说明</span>
-                <q-tooltip :delay="2000" anchor="bottom middle" self="top middle">
-                    <div class="episode-help episode-help-tooltip">
-                      <div class="episode-help-summary">集定位说明：三个字段都不填时，使用默认识别。</div>
-                      <ol>
-                        <li><code>{ep}</code>：标定集数位置，例如：<code>(BD)十二国記 第45話「東の海神 西の滄海 五章」(1440x1080 x264-10bpp flac).mkv</code>。此处可以填 <code>(BD)十二国記 第{ep}話{a}(1440x1080 x264-10bpp flac).mkv</code>；<code>ep</code> 表示集，<code>a</code> 表示理解成一个变量。</li>
-                        <li><code>起始集[, 终止集]</code>：裁定处理集数范围。如果输入是文件，输出就是单个文件；如果输入是目录，输出可以根据填的值批量识别。例如 <code>1</code> 表示第一集，<code>2,4</code> 只取第 2 集到第 4 集，<code>1-2</code> 表示第 1-2 集。</li>
-                        <li>集数偏移：例如 <code>ep</code> 定位出集数是 11，实际是第 1 集，此处填 <code>-10</code>。</li>
-                      </ol>
-                    </div>
-                </q-tooltip>
+                </template>
               </div>
-              <div class="form-row q-mt-md">
-                <q-input v-model="transferEpFormat" outlined dense label="集数定位格式" placeholder="如 S{season}E{ep}" />
-                <q-input v-model="transferEpDetails" outlined dense label="起始/终止集" placeholder="如 1 或 1,2" />
-                <q-input v-model="transferEpOffset" outlined dense label="集数偏移" placeholder="如 -10 或 EP+1" />
-              </div>
+            </q-expansion-item>
             </template>
           </q-card-section>
           <q-separator />
-          <q-card-actions align="right"><q-btn flat label="取消" v-close-popup /><q-btn color="primary" label="转移" type="submit" :loading="transferLoading" /></q-card-actions>
+          <q-card-actions align="right" class="transfer-footer">
+            <q-btn flat :label="transferReview ? '返回编辑' : '取消'" :disable="transferLoading" @click="cancelTransfer" />
+            <q-btn color="primary" :label="transferReview ? '确认转移' : '核对任务'" type="submit" :loading="transferLoading" />
+          </q-card-actions>
         </q-form>
       </q-card>
     </q-dialog>
 
-    <q-dialog v-model="tmdbSearchVisible" persistent>
+    <q-dialog v-model="tmdbSearchVisible" :maximized="$q.screen.lt.sm" persistent>
       <q-card class="dialog-card tmdb-dialog">
-        <q-card-section class="dialog-title"><div class="text-h6">查询 TMDB ID</div><q-btn flat round dense icon="close" @click="cancelTmdbSearch" /></q-card-section>
+        <q-card-section class="dialog-title"><h2 class="dialog-heading">选择 TMDB 媒体</h2><q-btn flat round icon="arrow_back" aria-label="返回整理表单" @click="cancelTmdbSearch" /></q-card-section>
         <q-separator />
         <q-card-section>
-          <div class="search-row"><q-input v-model="tmdbSearchKeyword" outlined dense class="col" placeholder="输入名称查询" @keyup.enter="doTmdbSearch" /><q-btn color="primary" icon="search" label="搜索" @click="doTmdbSearch" /></div>
-          <q-list v-if="tmdbSearchResults.length" bordered separator class="tmdb-list q-mt-md">
-            <q-item v-for="item in tmdbSearchResults" :key="tmdbSearchKey(item)" clickable :active="tmdbSearchSelected === tmdbSearchKey(item)" active-class="bg-blue-1" @click="tmdbSearchSelected = tmdbSearchKey(item)">
+          <q-form class="search-row" @submit.prevent="doTmdbSearch">
+            <q-input v-model="tmdbSearchKeyword" outlined dense class="col" label="媒体名称" />
+            <q-btn color="primary" icon="search" label="搜索" type="submit" :loading="tmdbSearchStatus === 'loading'" />
+          </q-form>
+          <p v-if="tmdbSearchStatus === 'failed'" class="directory-error" role="alert">TMDB 查询失败，请重试。</p>
+          <q-list v-if="tmdbSearchStatus === 'ready' && tmdbSearchResults.length" bordered separator class="tmdb-list q-mt-md">
+            <q-item v-for="item in tmdbSearchResults" :key="tmdbSearchKey(item)" clickable :active="tmdbSearchSelected === tmdbSearchKey(item)" active-class="tmdb-selected" @click="tmdbSearchSelected = tmdbSearchKey(item)">
               <q-item-section side><q-radio v-model="tmdbSearchSelected" :val="tmdbSearchKey(item)" /></q-item-section>
               <q-item-section avatar><PosterPreview :src="item.image || '/no-image.png'" ratio="0.72" width="50px" @error="onTmdbPosterError" /></q-item-section>
               <q-item-section><q-item-label class="text-weight-medium">{{ item.title }} ({{ item.year }}) · {{ item.type }}</q-item-label><q-item-label caption lines="3">{{ item.overview || '暂无简介' }}</q-item-label></q-item-section>
             </q-item>
           </q-list>
-          <div v-else-if="tmdbSearchKeyword" class="empty-state compact"><q-icon name="search_off" size="40px" color="grey-5" /><div>未找到相关信息</div></div>
+          <div v-else-if="tmdbSearchStatus === 'ready'" class="empty-state compact"><q-icon name="search_off" size="40px" color="grey-5" /><div>未找到相关信息</div></div>
         </q-card-section>
         <q-separator />
         <q-card-actions align="right"><q-btn flat label="取消" @click="cancelTmdbSearch" /><q-btn color="primary" label="确定" :disable="!tmdbSearchSelected" @click="confirmTmdbSearch" /></q-card-actions>
@@ -857,15 +1039,15 @@ async function deleteSelectedHardlinks() {
 
     <q-dialog v-model="hardlinkSearchDirVisible">
       <q-card class="dialog-card small-dialog">
-        <q-card-section class="dialog-title"><div class="text-h6">硬链接查询</div><q-btn v-close-popup flat round dense icon="close" /></q-card-section>
+        <q-card-section class="dialog-title"><div class="text-h6">硬链接查询</div><q-btn v-close-popup flat round dense icon="close" aria-label="关闭" /></q-card-section>
         <q-card-section><q-input v-model="hardlinkDir" outlined autofocus label="查找目录" placeholder="选择路径" @keyup.enter="doHardlinkSearch" /></q-card-section>
         <q-card-actions align="right"><q-btn flat label="取消" v-close-popup /><q-btn color="primary" label="确定" @click="doHardlinkSearch" /></q-card-actions>
       </q-card>
     </q-dialog>
 
-    <q-dialog v-model="hardlinkVisible" persistent>
+    <q-dialog v-model="hardlinkVisible" :maximized="$q.screen.lt.sm" persistent>
       <q-card class="dialog-card hardlink-dialog">
-        <q-card-section class="dialog-title"><div class="text-h6">硬链接文件</div><q-btn v-close-popup flat round dense icon="close" /></q-card-section>
+        <q-card-section class="dialog-title"><div class="text-h6">硬链接文件</div><q-btn v-close-popup flat round dense icon="close" aria-label="关闭" /></q-card-section>
         <q-separator />
         <q-card-section class="hardlink-body">
           <q-inner-loading :showing="hardlinkLoading"><q-spinner color="primary" size="40px" /></q-inner-loading>
@@ -874,7 +1056,7 @@ async function deleteSelectedHardlinks() {
             <div class="hl-file-title">{{ file }}</div>
             <q-list separator>
               <q-item v-for="h in links" :key="h.file" dense>
-                <q-item-section side><q-checkbox :model-value="hardlinkSelected.has(h.file)" @update:model-value="toggleHardlinkSelect(h.file)" /></q-item-section>
+                <q-item-section side><q-checkbox :aria-label="`选择 ${h.filepath}`" :model-value="hardlinkSelected.has(h.file)" @update:model-value="toggleHardlinkSelect(h.file)" /></q-item-section>
                 <q-item-section><q-item-label><q-icon name="link" class="q-mr-xs" />{{ h.filename }}</q-item-label><q-item-label caption>{{ h.filepath }}</q-item-label></q-item-section>
               </q-item>
             </q-list>
@@ -888,54 +1070,94 @@ async function deleteSelectedHardlinks() {
       </q-card>
     </q-dialog>
 
-    <q-dialog v-model="renameVisible">
+    <q-dialog v-model="renameVisible" :persistent="renameLoading">
       <q-card class="dialog-card small-dialog">
-        <q-card-section class="dialog-title"><div class="text-h6">文件重命名</div><q-btn v-close-popup flat round dense icon="close" /></q-card-section>
-        <q-card-section><q-input v-model="renameNewName" outlined autofocus label="新文件名" @keyup.enter="doRename" /></q-card-section>
-        <q-card-actions align="right"><q-btn flat label="取消" v-close-popup /><q-btn color="primary" label="确定" @click="doRename" /></q-card-actions>
+        <q-card-section class="dialog-title"><h2 class="dialog-heading">重命名文件</h2></q-card-section>
+        <q-form @submit.prevent="doRename">
+          <q-card-section>
+            <p class="full-directory-path">原名称　{{ renameOriginal }}</p>
+            <q-input v-model="renameNewName" outlined label="新的文件名"
+              :error="Boolean(renameError)" :error-message="renameError" />
+          </q-card-section>
+          <q-card-actions align="right">
+            <q-btn flat label="取消" :disable="renameLoading" v-close-popup />
+            <q-btn color="primary" label="保存" type="submit" :loading="renameLoading" />
+          </q-card-actions>
+        </q-form>
       </q-card>
     </q-dialog>
   </div>
 </template>
 
 <style scoped>
-.mediafile { width: 100%; max-width: 1600px; min-width: 0; margin: 0 auto; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; overflow: auto; }
-.path-card { margin-bottom: 12px; padding: 14px; }
-.crumbs { margin-top: 12px; }
-.crumb-link { cursor: pointer; }
-.mobile-file-panel { display: none; }
-.split-layout { display: flex; gap: 12px; flex: 1; min-height: 0; align-items: stretch; }
-.split-layout .list-header { height: 80px; min-height: 80px; box-sizing: border-box; }
-.dir-panel { width: 260px; flex-shrink: 0; min-height: 320px; display: flex; flex-direction: column; }
-.file-panel { flex: 1; min-width: 0; min-height: 320px; position: relative; }
-.tree-body { flex: 1; overflow: auto; }
-.list-header, .file-top, .file-info, .file-actions, .dialog-title, .hardlink-actions, .search-row, .form-row { display: flex; align-items: center; }
-.list-header, .dialog-title { justify-content: space-between; gap: 8px; }
-.section-title { display: flex; align-items: center; gap: 8px; font-weight: 600; }
-.muted { color: var(--text-secondary); font-size: 13px; font-weight: normal; margin-left: 4px; }
-.tree-node { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tree-node span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-header { min-height: 48px; }
-.file-card { padding: 14px 16px; border-bottom: 1px solid var(--border-light); }
-.file-card:last-child { border-bottom: 0; }
-.file-top { flex-direction: column; align-items: stretch; gap: 8px; }
-.file-info { gap: 8px; min-width: 0; width: 100%; }
-.file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-name-button { flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; color: var(--text-primary); text-align: left; font: inherit; cursor: pointer; }
+.mediafile { max-inline-size: 100rem; min-inline-size: 0; margin-inline: auto; container-type: inline-size; }
+.path-card, .dir-panel, .file-panel {
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+.path-card { display: flex; align-items: center; flex-wrap: wrap; padding: 0.375rem 0.5rem; gap: 0.375rem; }
+.path-card :deep(.q-btn), .file-ops :deep(.q-btn), .path-entry :deep(.q-btn), .transfer-footer :deep(.q-btn) { min-block-size: 44px; }
+.path-crumbs { flex: 1; min-inline-size: 0; }
+.path-crumbs ol, .path-levels { display: flex; align-items: center; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
+.path-crumbs li { display: flex; align-items: center; gap: 0.25rem; min-inline-size: 0; max-inline-size: 100%; }
+.path-crumbs span, .path-levels span { padding: 0.5rem; font-weight: 600; overflow-wrap: anywhere; }
+.path-crumbs :deep(.q-btn), .path-levels :deep(.q-btn) { max-inline-size: 100%; overflow-wrap: anywhere; }
+.path-levels { gap: 0.25rem; }
+.path-entry { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: 0.5rem; margin-block-start: 1rem; }
+.full-directory-path { padding: 0.75rem; background: var(--surface-muted); border-radius: 0.5rem; overflow-wrap: anywhere; }
+.directory-progress { color: var(--text-secondary); font-size: 0.875rem; overflow-wrap: anywhere; padding-block: 0.5rem; }
+.directory-error { padding: 0.75rem; margin-block: 0.5rem; border-radius: 0.5rem; background: var(--surface-muted); color: var(--text-primary); border-inline-start: 3px solid var(--q-negative); overflow-wrap: anywhere; }
+.file-browser { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.dir-panel { display: none; }
+.file-panel { min-inline-size: 0; }
+.browser-heading { font-size: 1rem; font-weight: 650; margin: 0; padding: 0.875rem 1rem; border-block-end: 1px solid var(--border-subtle); }
+.file-heading { display: flex; align-items: baseline; gap: 0.5rem; }
+.file-heading h2, .dialog-heading { font-size: 1.125rem; line-height: 1.4; margin: 0; }
+.tree-body { padding: 0.75rem; overflow: auto; max-block-size: 68vh; max-block-size: 68dvh; }
+.tree-node { display: flex; align-items: center; gap: 0.375rem; min-width: 0; }
+.tree-node span { overflow-wrap: anywhere; }
+.tree-node .q-icon { color: var(--q-primary); }
+.directory-skeleton { display: grid; gap: 0.5rem; padding: 1rem; }
+.file-list { margin: 0; padding: 0; list-style: none; }
+.file-card { padding: 0.625rem 0.875rem; border-block-end: 1px solid var(--border-subtle); scroll-margin-block: calc(var(--app-header-height) + 1rem); }
+.file-card:last-child { border-block-end: 0; }
+.file-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.25rem 0.75rem; }
+.file-name-button {
+  display: flex; align-items: center; gap: 0.625rem; min-block-size: 44px; min-inline-size: 0;
+  border: 0; padding: 0.25rem 0; background: transparent; color: var(--text-primary);
+  text-align: start; font: inherit; cursor: pointer;
+}
+.file-name-button span { overflow-wrap: anywhere; }
+.file-name-button .q-icon { flex-shrink: 0; color: var(--q-primary); }
 .file-name-button:hover { color: var(--q-primary); }
-.file-ops { display: flex; flex-wrap: nowrap; gap: 2px; min-width: 0; overflow-x: auto; justify-content: flex-start; }
+.file-size { color: var(--text-secondary); font-variant-numeric: tabular-nums; font-size: 0.875rem; }
+.file-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 0.125rem; grid-column: 1 / -1; justify-content: flex-end; }
+.file-ops :deep(.wide-transfer-action) { display: none; }
+.file-menu { min-inline-size: 11rem; max-inline-size: min(20rem, 85vw); overflow-wrap: anywhere; }
+.muted { color: var(--text-secondary); font-size: 0.875rem; }
+.dialog-title, .hardlink-actions, .search-row, .form-row { display: flex; align-items: center; }
+.dialog-title { justify-content: space-between; gap: 0.5rem; }
+@container (min-width: 62rem) {
+  .file-browser { grid-template-columns: minmax(15rem, 16rem) minmax(0, 1fr); }
+  .path-card :deep(.compact-tree-trigger) { display: none; }
+  .dir-panel { display: block; position: sticky; inset-block-start: calc(var(--app-header-height) + 1rem); }
+  .file-top { grid-template-columns: minmax(0, 1fr) 5.5rem auto; gap: 0.75rem; }
+  .file-ops { grid-column: 3; }
+  .file-ops :deep(.wide-transfer-action) { display: inline-flex; }
+}
 .recognition-loading { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding-left: 30px; color: var(--text-secondary); font-size: 12px; }
 .empty-state { min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-secondary); }
 .empty-state.compact { min-height: 120px; }
 .dialog-card { width: min(92vw, 560px); max-width: 100%; }
-.wide-dialog { width: min(92vw, 680px); }
+.wide-dialog { width: min(92vw, 52rem); }
 .small-dialog { width: min(92vw, 480px); }
 .tmdb-dialog { width: min(92vw, 600px); }
 .hardlink-dialog { width: min(92vw, 760px); }
 .name-result-dialog { width: min(900px, calc(100vw - 32px)); max-width: none; border-radius: 16px; }
 .file-detail-dialog { width: min(720px, calc(100vw - 32px)); max-width: none; border-radius: 16px; }
 .dialog-title { padding: 16px 20px; }
-.dialog-body { max-height: 70vh; overflow-y: auto; }
+.dialog-body { max-height: 70vh; max-height: 70dvh; overflow-y: auto; }
 .name-result-dialog-body { max-height: 75vh; overflow-y: auto; }
 .file-detail-body { max-height: 75vh; overflow-y: auto; }
 .detail-heading { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
@@ -954,58 +1176,38 @@ async function deleteSelectedHardlinks() {
 .transfer-type-button.is-selected::before { border-width: 2px; }
 .transfer-type-button :deep(.q-btn__content) { gap: 7px; }
 .transfer-type-icon { display: block; width: 24px; height: 24px; flex: 0 0 24px; object-fit: contain; }
-.episode-help { font-size: 13px; line-height: 1.65; }
-.episode-help-summary { font-weight: 600; }
-.episode-help ol { margin: 4px 0 0; padding-left: 20px; }
-.episode-help li + li { margin-top: 4px; }
-.episode-help code { padding: 1px 4px; border-radius: 4px; background: rgb(255 255 255 / 55%); color: inherit; font-family: inherit; overflow-wrap: anywhere; }
-.episode-help-desktop { display: flex; justify-content: flex-start; align-items: center; gap: 6px; min-height: 24px; color: var(--q-primary); cursor: help; font-size: 13px; }
-.episode-help-tooltip { max-width: min(460px, 70vw); white-space: normal; }
-.episode-help-mobile { padding: 0; }
-.episode-help-expansion { width: 100%; }
-.episode-help-expansion :deep(.q-item) { min-height: 40px; padding: 0; }
-.episode-help-expansion :deep(.q-expansion-item__content) { padding-bottom: 4px; }
+.transfer-review dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.75rem 1rem; }
+.transfer-review dt { color: var(--text-secondary); }
+.transfer-review dd { margin: 0; overflow-wrap: anywhere; }
+.transfer-advanced { margin-block-start: 1rem; border: 1px solid var(--border-subtle); border-radius: 0.5rem; }
+.advanced-fields { display: grid; gap: 0.75rem; padding: 0.875rem; }
+.transfer-footer { padding-block-end: max(0.5rem, var(--safe-bottom)); }
 .form-row { gap: 12px; align-items: flex-start; }
 .form-row > * { flex: 1; min-width: 0; }
 .search-row { gap: 8px; }
-.tmdb-list { max-height: 410px; overflow-y: auto; }
+.tmdb-list { max-height: min(410px, 60dvh); overflow-y: auto; }
+.tmdb-selected { background: var(--primary-soft); }
 .hardlink-body { max-height: 60vh; overflow-y: auto; position: relative; }
 .hl-group { margin-bottom: 16px; }
 .hl-file-title { padding: 7px 10px; border-radius: 5px; background: var(--surface-muted); font-weight: 600; }
 .hardlink-actions { justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-@media (max-width: 900px) {
-  .split-layout { flex-direction: column; }
-  .dir-panel { width: 100%; min-height: 180px; max-height: 260px; }
-  .file-panel { min-height: 260px; }
-  .file-top { flex-direction: column; }
-  .file-ops { width: 100%; justify-content: flex-start; }
-}
 @media (max-width: 599px) {
-  .wide-dialog { width: 100%; max-width: none; height: 100dvh; max-height: none; border-radius: 0; }
+  .wide-dialog { width: 100%; max-width: none; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; }
   .wide-dialog :deep(.q-form) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   .wide-dialog .dialog-body { flex: 1; max-height: none; overflow-y: auto; }
   .transfer-type-selector { display: block; }
   .transfer-type-label { display: block; margin-bottom: 8px; }
   .transfer-type-buttons { width: 100%; gap: 8px; }
-  .mobile-file-panel { display: block; flex: 1; min-height: 260px; position: relative; }
-  .mobile-file-panel > .q-card { min-height: 260px; }
-  .mobile-item { padding: 10px 4px; border-bottom: 1px solid var(--border-light); }
-  .mobile-item:last-child { border-bottom: 0; }
-  .mobile-item-main { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 4px 0; border: 0; background: transparent; color: var(--text-primary); text-align: left; font: inherit; cursor: pointer; }
-  .mobile-item-main:active { opacity: 0.7; }
-  .mobile-item-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mobile-item-actions { display: flex; justify-content: flex-end; gap: 2px; margin-top: 4px; }
-  .mobile-item-actions :deep(.q-btn) { min-width: 36px; min-height: 36px; }
-  .mobile-item.is-directory .mobile-item-name { font-weight: 550; }
-  .file-actions { display: none; }
-  .file-card { padding: 12px 4px; }
-  .file-ops { gap: 4px; }
-  .file-ops :deep(.q-btn) { min-height: 38px; }
-  .file-ops :deep(.q-btn__content) { flex-direction: column; gap: 2px; font-size: 11px; }
   .recognition-loading { padding-left: 0; }
   .form-row { flex-direction: column; gap: 8px; }
   .form-row > * { width: 100%; }
   .hardlink-actions { align-items: flex-start; }
+  .hardlink-dialog, .tmdb-dialog { width: 100%; max-width: none; min-height: 100dvh; }
+  .path-card :deep(.compact-tree-trigger) { display: none; }
+  .path-crumbs li:not(:last-child) { display: none; }
+  .path-crumbs li:last-child > .q-icon { display: none; }
+  .path-card { flex-wrap: nowrap; }
+  .path-card > :last-child { flex-shrink: 0; }
 }
 @media (max-width: 599px) {
   .name-result-dialog { width: 100%; min-height: 100dvh; border-radius: 0; }
