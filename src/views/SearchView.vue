@@ -358,8 +358,9 @@ function readInitialSearch(): SearchParams | null {
   const query = (keyword.value || '').trim()
   if (!query) return null
   let filters: Record<string, unknown> | undefined
-  if (typeof route.query.filters === 'string') {
-    try { filters = JSON.parse(route.query.filters) as Record<string, unknown> } catch { filters = undefined }
+  const rawFilters = route.query.filters ?? window.history.state?.subscriptionFilters
+  if (typeof rawFilters === 'string') {
+    try { filters = JSON.parse(rawFilters) as Record<string, unknown> } catch { filters = undefined }
   }
   const { tmdbid, media_type } = route.query
   return {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { removeRssMedia, refreshRss, type RssMediaItem, type RssType } from '@/api/rss'
 import { useModalStore } from '@/stores/modal'
 import PosterPreview from './PosterPreview.vue'
@@ -9,10 +10,10 @@ const emit = defineEmits<{
   (event: 'update:modelValue', value: boolean): void
   (event: 'edit', rssid: string | number): void
   (event: 'removed'): void
-  (event: 'searched'): void
   (event: 'refreshed'): void
 }>()
 
+const router = useRouter()
 const modal = useModalStore()
 const visible = computed({ get: () => props.modelValue, set: (value: boolean) => emit('update:modelValue', value) })
 const item = computed(() => props.item)
@@ -49,20 +50,48 @@ async function onRemove() {
 
 function onEdit() { if (item.value) { visible.value = false; emit('edit', item.value.id) } }
 
-const searching = ref(false)
-async function runSearch() {
-  if (!item.value || searching.value) return
-  searching.value = true
+function runSearch() {
+  const media = item.value
+  if (!media) return
+  const name = media.keyword?.trim() || media.name
+  const season = props.type === 'TV' ? Number(media.season?.replace(/^S/i, '')) : 0
+  const q = [name, media.year, season > 0 ? '第' + season + '季' : ''].filter(Boolean).join(' ')
+  const filters = {
+    restype: media.filter_restype || undefined,
+    pix: media.filter_pix || undefined,
+    team: media.filter_team || undefined,
+    rule: media.filter_rule || undefined,
+    site: media.search_sites?.length ? media.search_sites : undefined
+  }
+  void router.push({
+    name: 'search',
+    query: {
+      q, media_type: props.type, tmdbid: media.tmdbid || undefined,
+      unident: media.fuzzy_match ? 'true' : undefined
+    },
+    state: { subscriptionFilters: JSON.stringify(filters) }
+  })
+}
+
+const updating = ref(false)
+async function runRefresh() {
+  const media = item.value
+  if (!media || updating.value || media.state === 'S') return
+  if (media.fuzzy_match) {
+    modal.info('模糊匹配订阅不支持手动更新，可使用搜索查看资源')
+    return
+  }
+  updating.value = true
   try {
-    const response = await refreshRss(item.value.id, props.type)
+    const response = await refreshRss(media.id, props.type)
     if (response.code === 0) {
-      modal.success('已提交订阅搜索，稍后可刷新查看状态')
-      emit('searched')
-    } else modal.error(response.msg || '提交订阅搜索失败')
+      modal.success('已提交「' + media.name + '」的订阅更新任务')
+      emit('refreshed')
+    } else modal.error(response.msg || '提交订阅更新失败')
   } catch (error) {
-    modal.error(error instanceof Error ? error.message : '提交订阅搜索失败')
+    modal.error(error instanceof Error ? error.message : '提交订阅更新失败')
   } finally {
-    searching.value = false
+    updating.value = false
   }
 }
 
@@ -90,7 +119,7 @@ function goTmdb() {
           <div v-if="item.search_sites?.length" class="site-row"><span>索引器</span><q-chip v-for="site in item.search_sites" :key="site" dense color="primary" outline :label="site" /></div>
         </div>
       </q-card-section>
-      <q-card-actions align="right" class="detail-actions"><q-btn flat icon="edit" :label="$q.screen.lt.sm ? '' : '编辑'" aria-label="编辑" @click="onEdit" /><q-btn flat color="negative" icon="delete" :label="$q.screen.lt.sm ? '' : '取消订阅'" aria-label="取消订阅" @click="onRemove" /><q-btn outline icon="search" :label="$q.screen.lt.sm ? '' : '搜索'" aria-label="搜索" :loading="searching" :disable="item?.state === 'S'" @click="runSearch" /><q-btn outline icon="refresh" :label="$q.screen.lt.sm ? '' : '刷新'" aria-label="刷新" :loading="refreshing" @click="emit('refreshed')" /><q-btn color="primary" unelevated icon="close" :label="$q.screen.lt.sm ? '' : '关闭'" aria-label="关闭" v-close-popup /></q-card-actions>
+      <q-card-actions align="right" class="detail-actions"><q-btn flat icon="edit" :label="$q.screen.lt.sm ? '' : '编辑'" aria-label="编辑" @click="onEdit" /><q-btn flat color="negative" icon="delete" :label="$q.screen.lt.sm ? '' : '取消订阅'" aria-label="取消订阅" @click="onRemove" /><q-btn outline icon="search" :label="$q.screen.lt.sm ? '' : '搜索'" aria-label="搜索" @click="runSearch" /><q-btn outline icon="refresh" :label="$q.screen.lt.sm ? '' : '刷新'" aria-label="刷新" :loading="updating || refreshing" :disable="item?.state === 'S'" @click="runRefresh" /><q-btn color="primary" unelevated icon="close" :label="$q.screen.lt.sm ? '' : '关闭'" aria-label="关闭" v-close-popup /></q-card-actions>
     </q-card>
   </q-dialog>
 </template>

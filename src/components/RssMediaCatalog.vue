@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import AddRssMediaDialog from '@/components/AddRssMediaDialog.vue'
@@ -29,8 +29,8 @@ const title = computed(() => props.type === 'TV' ? '电视剧订阅' : '电影�
 const layout = ref<'list' | 'grid'>('grid')
 const stateFilter = ref('')
 const stateOptions = [
-  { value: '', label: '全部状态' }, { value: 'R', label: '订阅中' },
-  { value: 'S', label: '搜索中' }, { value: 'D', label: '排队中' }
+  { value: '', label: '全部状态' }, { value: 'R', label: '正在订阅' },
+  { value: 'S', label: '正在搜索' }, { value: 'D', label: '队列中' }
 ]
 const emptyDescription = computed(() => props.type === 'TV' ? '当前没有正在订阅的电视剧。' : '当前没有正在订阅的电影。')
 const filteredItems = computed(() => {
@@ -57,6 +57,17 @@ async function loadFilterRules() {
 function ruleName(id: string | number) { return filterRuleMap.value[String(id)] ?? String(id) }
 
 let requestId = 0
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
+
+function scheduleRefresh() {
+  clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => void load(), 3000)
+}
+
+onBeforeUnmount(() => {
+  requestId++
+  clearTimeout(refreshTimer)
+})
 async function load(options: { notify?: boolean } = {}) {
   const token = ++requestId
   loading.value = true
@@ -65,6 +76,7 @@ async function load(options: { notify?: boolean } = {}) {
     if (token !== requestId) return
     if (response.code === 0) {
       items.value = Object.values(response.result || {})
+      if (items.value.some(item => item.state === 'S')) scheduleRefresh()
       if (detailDialogVisible.value) {
         selectedItem.value = items.value.find(item => item.id === selectedItem.value?.id) ?? null
         if (!selectedItem.value) detailDialogVisible.value = false
@@ -166,7 +178,7 @@ onMounted(() => { void loadFilterRules(); void load() })
         </div>
         <div class="rules muted" :title="filterSummary(item)">{{ filterSummary(item) }}</div>
         <div class="status">
-          <span>{{ stateLabel(item.state) }}</span>
+          <q-badge outline :color="item.state === 'R' ? 'primary' : item.state === 'S' ? 'warning' : 'grey-7'" :label="stateLabel(item.state)" />
           <span v-if="episodeText(item)" class="muted">{{ episodeText(item) }}</span>
           <q-linear-progress v-if="type === 'TV' && item.total && item.total > 0 && item.lack != null" rounded size="4px" :value="progressOf(item) / 100" aria-label="订阅进度" />
         </div>
@@ -179,7 +191,7 @@ onMounted(() => { void loadFilterRules(); void load() })
 
     <AddRssMediaDialog v-model="addDialogVisible" :type="type" @success="onSuccess('添加订阅成功')" @error="modal.error($event)" />
     <RssExcelImportDialog v-model="importDialogVisible" :type="type" @completed="load" @error="modal.error($event)" />
-    <RssMediaDetailDialog v-model="detailDialogVisible" :item="selectedItem" :refreshing="loading" :type="type" @edit="openEdit" @removed="load" @searched="load" @refreshed="load({ notify: true })" />
+    <RssMediaDetailDialog v-model="detailDialogVisible" :item="selectedItem" :refreshing="loading" :type="type" @edit="openEdit" @removed="load" @refreshed="scheduleRefresh" />
     <AddRssMediaDialog v-model="editDialogVisible" :type="type" :rssid="editRssid" @success="onEditSuccess" @error="modal.error($event)" />
   </div>
 </template>
