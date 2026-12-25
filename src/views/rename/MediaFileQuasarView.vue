@@ -928,8 +928,10 @@ async function deleteSelectedHardlinks() {
             <div class="file-top">
               <button class="file-name-button" type="button" @click="openFileDetails(row)">
                 <q-icon name="description" size="22px" aria-hidden="true" />
-                <span>{{ row.name }}</span>
-                <q-tooltip class="file-path-tooltip">查看文件详情：{{ row.path }}</q-tooltip>
+                <span>
+                  {{ row.name }}
+                  <q-tooltip class="file-path-tooltip">查看文件详情：{{ row.path }}</q-tooltip>
+                </span>
               </button>
               <span v-if="row.size" class="file-size">{{ row.size }}</span>
               <span v-if="subtitleLoading[row.path]" class="muted" role="status">正在下载字幕…</span>
