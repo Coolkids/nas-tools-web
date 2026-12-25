@@ -16,6 +16,11 @@ const visible = computed(() => tasks.value.filter(task => !hidden.value.has(task
 const isActive = (task: TransferTask) => task.state === 'queued' || task.state === 'running'
 const needsAttention = (task: TransferTask) => !isActive(task) && task.state !== 'succeeded'
 const active = computed(() => visible.value.filter(isActive).length)
+const completed = computed(() => visible.value.filter(task => task.state === 'succeeded'))
+
+function clearCompleted() {
+  completed.value.forEach(task => hidden.value.add(task.task_id))
+}
 const failed = computed(() => visible.value.filter(needsAttention).length)
 const labels = {
   queued: '已排队', running: '整理中', succeeded: '已完成', partial: '部分完成',
@@ -89,6 +94,8 @@ async function returnToSource(task: TransferTask) {
     </button>
     <section v-show="expanded" id="transfer-task-list" class="transfer-list" aria-label="任务列表">
       <p v-if="disconnected" role="status">连接中断，正在尝试恢复</p>
+      <q-btn v-if="completed.length" flat no-caps class="transfer-clear"
+        label="移除全部已完成" @click="clearCompleted" />
       <article v-for="task in visible" :key="task.task_id" class="transfer-row">
         <button v-if="needsAttention(task)" type="button" class="transfer-source"
           :aria-label="`返回目录：${task.source}`" @click="returnToSource(task)">
@@ -142,6 +149,7 @@ async function returnToSource(task: TransferTask) {
 }
 .transfer-row progress { inline-size: 100%; accent-color: var(--q-primary); }
 .transfer-row p { margin: 0; }
+.transfer-clear { min-block-size: 44px; }
 .transfer-source {
   min-block-size: 44px;
   max-inline-size: 100%;
