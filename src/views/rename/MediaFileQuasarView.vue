@@ -1183,7 +1183,7 @@ async function deleteSelectedHardlinks() {
   overflow-wrap: anywhere; cursor: pointer; border-radius: 0.375rem;
 }
 .path-suggestions .q-icon { flex-shrink: 0; color: var(--q-primary); }
-.path-suggestions li:hover, .path-suggestions li[aria-selected="true"] { background: var(--primary-soft); }
+.path-suggestions li[aria-selected="true"] { background: var(--primary-soft); }
 .full-directory-path { padding: 0.75rem; background: var(--surface-muted); border-radius: 0.5rem; overflow-wrap: anywhere; }
 .directory-progress { color: var(--text-secondary); font-size: 0.875rem; overflow-wrap: anywhere; padding-block: 0.5rem; }
 .directory-error { padding: 0.75rem; margin-block: 0.5rem; border-radius: 0.5rem; background: var(--surface-muted); color: var(--text-primary); border-inline-start: 3px solid var(--q-negative); overflow-wrap: anywhere; }
@@ -1210,7 +1210,6 @@ async function deleteSelectedHardlinks() {
 .directory-list :deep(.q-tree__node-header-content) { min-inline-size: 0; }
 :global(.file-path-tooltip) { max-inline-size: min(48rem, 85vw); overflow-wrap: anywhere; }
 .directory-link .q-icon { flex-shrink: 0; }
-.directory-link:hover { background: var(--primary-soft); }
 .directory-empty { padding: 0.75rem 1rem; margin: 0; color: var(--text-secondary); }
 .directory-skeleton { display: grid; gap: 0.5rem; padding: 1rem; }
 .file-list { margin: 0; padding: 0; list-style: none; }
@@ -1227,7 +1226,6 @@ async function deleteSelectedHardlinks() {
   overflow: hidden; overflow-wrap: anywhere;
 }
 .file-name-button .q-icon { flex-shrink: 0; color: var(--q-primary); }
-.file-name-button:hover { text-decoration: underline; }
 .file-size { color: var(--text-secondary); font-variant-numeric: tabular-nums; font-size: 0.875rem; }
 .file-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 0.125rem; grid-column: 1 / -1; justify-content: flex-start; }
 .file-ops :deep(.wide-file-action) { display: none; }
