@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import RssIndexerPicker from './RssIndexerPicker.vue'
 import HelpTip from '@/components/HelpTip.vue'
 import { addRssMedia, getIndexers, getRssDetail, type AddRssMediaParams, type IndexerItem } from '@/api/rss'
 import { getDownloadDirs, getDownloadSettings, type DownloadSettingOption } from '@/api/download'
@@ -27,10 +28,6 @@ const visible = computed({
   get: () => props.modelValue,
   set: (v) => emit('update:modelValue', v)
 })
-
-const searchToggleLabel = computed(() =>
-  searchSitesSelected.value.length === searchSites.value.length ? '全不选' : '全选'
-)
 
 const RESTYPE_OPTIONS = ['BLURAY', 'REMUX', 'DOLBY', 'WEB', 'HDTV', 'UHD', 'HDR', '3D']
 const PIX_OPTIONS = ['8k', '4k', '1080p', '720p']
@@ -60,7 +57,7 @@ const searchSites = ref<IndexerItem[]>([])
 const searchSitesSelected = ref<string[]>([])
 const downloadSettings = ref<DownloadSettingOption[]>([])
 const savePaths = ref<string[]>([])
-const ruleGroups = ref<Array<{ id: number | string; name: string }>>([])
+const ruleGroups = ref<Array<{ id: number | string; name: string; default?: string }>>([])
 const optionsLoading = ref(false)
 const submitting = ref(false)
 
@@ -92,7 +89,7 @@ const summary = computed(() => [
   form.name || '待填写标题',
   form.fuzzy_match ? '模糊匹配' : props.type === 'TV' ? (form.season ? '第 ' + Number(form.season) + ' 季' : '待选择季') : '电影',
   form.over_edition ? '洗版' : '',
-  ruleOptions.value.find(rule => String(rule.value) === String(form.filter_rule || ''))?.label || form.filter_rule,
+  ruleGroups.value.find(rule => rule.default !== 'Y' && String(rule.id) === String(form.filter_rule))?.name,
   form.filter_restype, form.filter_pix, form.filter_team,
   downloadSettingOptions.value.find(option => String(option.value) === String(form.download_setting || ''))?.label || form.download_setting,
   form.save_path || '自动选择目录',
@@ -183,8 +180,8 @@ async function loadOptions(token: number) {
     getDownloadSettings(),
     (await import('@/api/request')).doAction<{
       code: number
-      ruleGroups?: Array<{ id: number | string; name: string }>
-      initRules?: Array<{ id: number | string; name: string }>
+      ruleGroups?: Array<{ id: number | string; name: string; default?: string }>
+      initRules?: Array<{ id: number | string; name: string; default?: string }>
     }>('get_filterrules', {})
   ])
   if (token !== generation) return
@@ -238,25 +235,6 @@ async function onDownloadSettingChange(val: string | number) {
   await fetchSavePaths(val)
 }
 
-function toggleAllSearchSites() {
-  if (searchSitesSelected.value.length === searchSites.value.length) {
-    searchSitesSelected.value = []
-  } else {
-    searchSitesSelected.value = searchSites.value.map((s) => s.name)
-  }
-}
-
-function invertSearchSites() {
-  const all = searchSites.value.map((s) => s.name)
-  searchSitesSelected.value = all.filter((name) => !searchSitesSelected.value.includes(name))
-}
-
-function toggleSearchSite(name: string) {
-  searchSitesSelected.value = searchSitesSelected.value.includes(name)
-    ? searchSitesSelected.value.filter((selected) => selected !== name)
-    : [...searchSitesSelected.value, name]
-}
-
 async function submit(keepOpen = false) {
   if (submitting.value || optionsLoading.value || loadError.value) return
   if (!form.name.trim()) {
@@ -285,7 +263,7 @@ async function submit(keepOpen = false) {
     return
   }
   if (!form.fuzzy_match && searchSites.value.length && !searchSitesSelected.value.length) {
-    advanced.value = true
+    if (props.type !== 'TV') advanced.value = true
     emit('error', '请选择至少一个索引器，或全选以使用全部索引器')
     return
   }
@@ -395,6 +373,11 @@ async function submit(keepOpen = false) {
             </div>
           </section>
 
+          <section v-if="type === 'TV'" class="form-section">
+            <q-input v-model="form.filter_team" outlined dense label="制作组 / 字幕组" placeholder="支持正则表达式" :disable="submitting" />
+            <RssIndexerPicker v-model="searchSitesSelected" :sites="searchSites" :fuzzy="form.fuzzy_match" />
+          </section>
+
           <section class="form-section">
             <div class="section-head"><span class="section-title">订阅选项</span><span class="section-line" /></div>
             <div class="option-cards">
@@ -409,13 +392,13 @@ async function submit(keepOpen = false) {
             </div>
           </section>
 
-          <q-expansion-item v-model="advanced" icon="tune" label="高级设置" caption="过滤规则、下载设置、保存路径和索引器" class="advanced">
+          <q-expansion-item v-model="advanced" icon="tune" label="高级设置" :caption="type === 'TV' ? '质量、分辨率、过滤规则和下载设置' : '过滤规则、下载设置、保存路径和索引器'" class="advanced">
           <section class="form-section">
             <div class="section-head"><span class="section-title">过滤与下载</span><span class="section-line" /></div>
-            <div class="form-grid row-filter">
+            <div class="form-grid" :class="type === 'TV' ? 'row-dl' : 'row-filter'">
               <q-select v-model="form.filter_restype" outlined dense emit-value map-options clearable label="质量" :options="restypeOptions" :disable="submitting" />
               <q-select v-model="form.filter_pix" outlined dense emit-value map-options clearable label="分辨率" :options="pixOptions" :disable="submitting" />
-              <q-input v-model="form.filter_team" outlined dense label="制作组 / 字幕组" placeholder="支持正则表达式" :disable="submitting" />
+              <q-input v-if="type !== 'TV'" v-model="form.filter_team" outlined dense label="制作组 / 字幕组" placeholder="支持正则表达式" :disable="submitting" />
             </div>
             <div class="form-grid row-dl q-mt-md">
               <q-select v-model="form.filter_rule" outlined dense emit-value map-options clearable label="过滤规则" :options="ruleOptions" :disable="submitting"><template #append><HelpTip text="质量、分辨率与过滤规则为“与”的关系；未选择时使用默认规则。" /></template></q-select>
@@ -424,26 +407,7 @@ async function submit(keepOpen = false) {
             <q-select v-model="form.save_path" outlined dense emit-value map-options clearable label="保存路径" :options="savePathOptions" class="q-mt-md" :disable="submitting || !form.download_setting" />
           </section>
 
-          <section v-if="!form.fuzzy_match" class="form-section">
-            <div class="section-head"><span class="section-title">索引器</span><span class="section-line" /><div class="section-actions"><q-btn flat dense color="primary" size="sm" :label="searchToggleLabel" @click="toggleAllSearchSites" /><q-btn flat dense color="primary" size="sm" label="反选" @click="invertSearchSites" /></div></div>
-            <div class="sites-box">
-              <div v-if="searchSites.length" class="site-list">
-                <q-btn
-                  v-for="site in searchSites"
-                  :key="site.name"
-                  flat
-                  no-caps
-                  class="site-button"
-                  :class="{ 'is-selected': searchSitesSelected.includes(site.name) }"
-                  :label="site.name"
-                  :aria-pressed="searchSitesSelected.includes(site.name)"
-                  @click="toggleSearchSite(site.name)"
-                />
-              </div>
-              <q-banner v-else rounded dense class="bg-grey-2 text-grey-7"><template #avatar><q-icon name="info_outline" /></template>暂无可用索引器</q-banner>
-            </div>
-          </section>
-          <q-banner v-else rounded dense class="fuzzy-banner"><template #avatar><q-icon name="tune" color="primary" /></template>已启用模糊匹配，将跳过索引器选择并按标题、年份和种子名称匹配。</q-banner>
+          <RssIndexerPicker v-if="type !== 'TV'" v-model="searchSitesSelected" :sites="searchSites" :fuzzy="form.fuzzy_match" />
           </q-expansion-item>
           <div v-if="!optionsLoading && !loadError" class="summary">{{ summary }}</div>
           </div>
@@ -473,7 +437,6 @@ async function submit(keepOpen = false) {
 .section-title { position: relative; padding-left: 10px; font-size: 13px; font-weight: 700; white-space: nowrap; }
 .section-title::before { content: ''; position: absolute; left: 0; top: 50%; width: 3px; height: 14px; border-radius: 2px; transform: translateY(-50%); background: var(--q-primary); }
 .section-line { flex: 1; height: 1px; background: var(--border-subtle); }
-.section-actions { display: inline-flex; gap: 2px; white-space: nowrap; }
 .form-grid { display: grid; gap: 14px 16px; }
 .row-basic { grid-template-columns: 1.15fr .7fr 1.15fr; }
 .row-tv, .row-filter { grid-template-columns: repeat(3, 1fr); }
@@ -485,18 +448,11 @@ async function submit(keepOpen = false) {
 .option-copy { min-width: 0; }
 .option-label { display: flex; align-items: center; gap: 2px; font-size: 14px; font-weight: 600; }
 .option-help { margin-top: 4px; color: var(--text-secondary); font-size: 12px; line-height: 1.45; }
-.sites-box { max-height: 180px; overflow-y: auto; padding: 12px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-raised); }
-.site-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
-.site-button { width: 100%; min-height: 40px; padding: 6px 10px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--surface); color: var(--text-primary); transition: border-color .2s ease, background-color .2s ease, color .2s ease; }
-.site-button:hover, .site-button:focus-visible { border-color: var(--q-primary); outline: none; }
-.site-button.is-selected { border-color: var(--q-primary); background: var(--primary-soft); color: var(--q-primary); }
-.site-button :deep(.q-btn__content) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fuzzy-banner { border: 1px solid color-mix(in srgb, var(--q-primary), transparent 70%); background: var(--primary-soft); color: var(--text-primary); }
 .dialog-actions { gap: 8px; padding: 14px 24px 18px; background: var(--surface); }
 @media (max-width: 936px) { .rss-media-dialog { width: min(94vw, 760px); } .row-basic { grid-template-columns: repeat(2, minmax(0, 1fr)); } .row-basic > :last-child { grid-column: 1 / -1; } .row-tv, .row-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); } .row-tv > :last-child, .row-filter > :last-child { grid-column: 1 / -1; } }
 @media (max-width: 599px) { .rss-media-dialog { width: 100%; height: 100dvh; min-height: 100dvh; border-radius: 0; } .advanced { border-block: 1px solid var(--border-subtle); }
 .advanced .form-section { margin-top: 16px; }
 .summary { padding-block: 14px; color: var(--text-secondary); overflow-wrap: anywhere; }
-.dialog-header { min-height: 56px; padding: 12px 16px; } .dialog-body { max-height: none; padding: 16px; } .form-grid, .option-cards, .row-basic, .row-tv, .row-filter, .row-dl { grid-template-columns: 1fr !important; } .form-grid > * { grid-column: 1 / -1 !important; } .section-head { gap: 8px; } .section-actions { margin-left: auto; } .sites-box { max-height: 240px; } .site-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .site-button { min-height: 44px; } .dialog-actions { position: sticky; bottom: 0; padding: 10px 16px calc(10px + var(--safe-bottom)); } .dialog-actions :deep(.q-btn) { min-height: 44px; } }
-@media (max-height: 820px) and (min-width: 600px) { .dialog-body { max-height: 68vh; padding-top: 14px; } .form-section { margin-bottom: 16px; } .sites-box { max-height: 132px; } }
+.dialog-header { min-height: 56px; padding: 12px 16px; } .dialog-body { max-height: none; padding: 16px; } .form-grid, .option-cards, .row-basic, .row-tv, .row-filter, .row-dl { grid-template-columns: 1fr !important; } .form-grid > * { grid-column: 1 / -1 !important; } .section-head { gap: 8px; } .dialog-actions { position: sticky; bottom: 0; padding: 10px 16px calc(10px + var(--safe-bottom)); } .dialog-actions :deep(.q-btn) { min-height: 44px; } }
+@media (max-height: 820px) and (min-width: 600px) { .dialog-body { max-height: 68vh; padding-top: 14px; } .form-section { margin-bottom: 16px; } }
 </style>

@@ -26,7 +26,7 @@ const importDialogVisible = ref(false)
 const filterRuleMap = ref<Record<string, string>>({})
 
 const title = computed(() => props.type === 'TV' ? '电视剧订阅' : '电影订阅')
-const layout = ref<'list' | 'grid'>('list')
+const layout = ref<'list' | 'grid'>('grid')
 const stateFilter = ref('')
 const stateOptions = [
   { value: '', label: '全部状态' }, { value: 'R', label: '订阅中' },
@@ -43,18 +43,18 @@ async function loadFilterRules() {
   try {
     const response = await doAction<{
       code: number
-      ruleGroups?: Array<{ id: number | string; name: string }>
-      initRules?: Array<{ id: number | string; name: string }>
+      ruleGroups?: Array<{ id: number | string; name: string; default?: string }>
+      initRules?: Array<{ id: number | string; name: string; default?: string }>
     }>('get_filterrules', {})
     if (response.code === 0) {
       // 内置规则在 initRules 中返回，不会出现在 ruleGroups 里。
       const groups = [...(response.initRules || []), ...(response.ruleGroups || [])]
-      filterRuleMap.value = Object.fromEntries(groups.map((group) => [String(group.id), group.name]))
+      filterRuleMap.value = Object.fromEntries(groups.map((group) => [String(group.id), group.default === 'Y' ? '' : group.name]))
     }
   } catch { filterRuleMap.value = {} }
 }
 
-function ruleName(id: string | number) { return filterRuleMap.value[String(id)] || String(id) }
+function ruleName(id: string | number) { return filterRuleMap.value[String(id)] ?? String(id) }
 
 let requestId = 0
 async function load(options: { notify?: boolean } = {}) {
@@ -96,7 +96,7 @@ function episodeText(item: RssMediaItem) {
 
 function filterSummary(item: RssMediaItem) {
   return [
-    item.filter_rule ? ruleName(item.filter_rule) : '默认规则',
+    item.filter_rule && String(item.filter_rule) !== '0' ? ruleName(item.filter_rule) : '',
     item.filter_restype, item.filter_pix, item.filter_team, item.fuzzy_match ? '模糊匹配' : ''
   ].filter(Boolean).join(' · ')
 }
@@ -203,6 +203,8 @@ article { display: grid; gap: 8px 18px; align-items: center; padding: 12px 18px;
 .name, .rules { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name { color: inherit; background: none; border: 0; padding: 0; cursor: pointer; max-width: 100%; font: inherit; font-weight: 600; font-size: 1rem; line-height: 1.6; }
 .meta { margin-top: 3px; gap: 6px; }
+.grid .rules:empty, .list .rules:empty { display: none; }
+.list .status { grid-column: 4; }
 .status { gap: 6px; font-size: .8125rem; color: var(--q-primary); justify-content: space-between; }
 .actions { gap: 0; }
 .actions .q-btn { min-height: 44px; padding-inline: 10px; }
@@ -213,7 +215,7 @@ article { display: grid; gap: 8px 18px; align-items: center; padding: 12px 18px;
   .list article { grid-template-columns: 66px minmax(0, 1fr) auto; gap: 4px 10px; padding: 12px; }
   .list .poster { grid-row: 1 / 4; }
   .list .actions { grid-column: 3; grid-row: 1 / 4; flex-direction: column; }
-  .list .status { justify-content: start; }
+  .list .status { grid-column: 2; justify-content: start; }
 }
 @container (max-width: 36rem) {
   .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
