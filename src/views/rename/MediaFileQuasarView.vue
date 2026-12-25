@@ -1234,6 +1234,8 @@ async function deleteSelectedHardlinks() {
 .folder-icon, .directory-link .folder-icon { color: #825a18; }
 :global(.body--dark) .folder-icon { color: #e5ba6b; }
 .directory-list :deep(.q-tree) { padding: 0.5rem; }
+.directory-list :deep(.q-tree__node) { padding-block-end: 0; }
+.directory-list :deep(.q-tree__node-header) { margin-block-start: 0; padding-block: 0; }
 .directory-list :deep(.q-tree__node-header-content) { min-inline-size: 0; }
 :global(.file-path-tooltip) { max-inline-size: min(48rem, 85vw); overflow-wrap: anywhere; }
 .directory-link .q-icon { flex-shrink: 0; }
