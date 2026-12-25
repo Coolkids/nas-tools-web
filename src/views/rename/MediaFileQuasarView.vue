@@ -26,15 +26,6 @@ interface SubPathResult {
   data?: FileItem[]
 }
 
-interface TreeData {
-  id: string
-  label: string
-  isLeaf: boolean
-  path: string
-  lazy?: boolean
-  children?: TreeData[]
-}
-
 interface DownloadDirItem {
   type: string
   category: string
@@ -53,16 +44,11 @@ const loading = ref(false)
 const currentDir = ref('/')
 const pathInput = ref('/')
 const files = ref<FileItem[]>([])
-const treeNodes = ref<TreeData[]>([])
-const expandedTreePaths = ref(['/'])
-const selectedTreePath = ref('/')
-const desktopTreeBody = ref<HTMLElement | null>(null)
-const compactTreeBody = ref<HTMLElement | null>(null)
-const treeRequests = new Map<string, Promise<TreeData[]>>()
-let treeLocationId = 0
-const treeError = ref('')
 const pathVisible = ref(false)
-const treeVisible = ref(false)
+const pathSuggestions = ref<FileItem[]>([])
+const activeSuggestion = ref(-1)
+let suggestionTimer: ReturnType<typeof setTimeout> | undefined
+let suggestionRequest = 0
 const directoryLoaded = ref(false)
 const pendingDirectory = ref('')
 const directoryError = ref<{ path: string; message: string; code?: number } | null>(null)
@@ -77,7 +63,6 @@ function getParentDir(p: string): string {
 const defaultTransferMode = ref('copy')
 
 onMounted(async () => {
-  void loadRootTree()
   window.addEventListener('transfer-source', locateTransferSource)
   window.addEventListener('transfer-finished', refreshTransferredDirectory)
   const state = window.history.state
@@ -113,7 +98,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  treeLocationId += 1
+  closePathSuggestions()
   window.removeEventListener('transfer-source', locateTransferSource)
   window.removeEventListener('transfer-finished', refreshTransferredDirectory)
 })
@@ -154,53 +139,11 @@ async function focusTransferSource(directory: string, source: string, recordHist
   }
 }
 
-function loadTreeChildren(parentPath: string): Promise<TreeData[]> {
-  const existing = treeRequests.get(parentPath)
-  if (existing) return existing
-
-  const request = doAction<SubPathResult>('get_sub_path', {
-    dir: parentPath, filter: 'ONLYDIR', strict_directory: true
-  }).then(res => {
-    if (res.code !== 0) throw new Error(res.msg || res.message || '读取子目录失败')
-    return (res.data ?? []).map(dir => ({
-      id: dir.path,
-      label: dir.name || dir.path,
-      path: dir.path,
-      isLeaf: false,
-      lazy: true
-    }))
-  }).finally(() => treeRequests.delete(parentPath))
-  treeRequests.set(parentPath, request)
-  return request
-}
-
-async function loadRootTree() {
-  treeError.value = ''
-  try {
-    const children = await loadTreeChildren('/')
-    treeNodes.value = [{ id: '/', label: '根目录', path: '/', isLeaf: false, children }]
-  } catch (error) {
-    treeError.value = error instanceof Error ? error.message : '读取目录树失败'
-  }
-}
-
-async function treeLazyLoad(details: { node: TreeData; done: (data: TreeData[]) => void; fail: () => void }) {
-  try {
-    details.done(await loadTreeChildren(details.node.path))
-  } catch (error) {
-    details.fail()
-    modal.error(error instanceof Error ? error.message : '读取子目录失败')
-  }
-}
-
-function handleTreeSelect(path: string | null) {
-  if (path) void navigateDirectory(path)
-}
-
 let directoryRequestId = 0
 
 async function load(dir = currentDir.value): Promise<boolean> {
   const target = dir.trim() ? dir : '/'
+  closePathSuggestions()
   const requestId = ++directoryRequestId
   const previous = currentDir.value
   loading.value = true
@@ -253,55 +196,6 @@ const breadcrumbs = computed(() => {
   return crumbs
 })
 
-function comparableTreePath(path: string) {
-  const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '') || '/'
-  return /^[A-Za-z]:/.test(normalized) ? normalized.toLowerCase() : normalized
-}
-
-function scrollToCurrentTreeNode() {
-  for (const container of [desktopTreeBody.value, compactTreeBody.value]) {
-    const current = container?.querySelector<HTMLElement>('[data-current-directory]')
-    if (!container || !current || !container.clientHeight) continue
-    const row = current.getBoundingClientRect()
-    const panel = container.getBoundingClientRect()
-    if (row.top < panel.top || row.bottom > panel.bottom) {
-      container.scrollTop += row.top - panel.top - (container.clientHeight - row.height) / 2
-    }
-  }
-}
-
-async function locateCurrentTreeNode() {
-  const locationId = ++treeLocationId
-  let node = treeNodes.value[0]
-  if (!node) return
-  const ancestors = new Set<string>()
-  selectedTreePath.value = currentDir.value
-  try {
-    for (const crumb of breadcrumbs.value.slice(1)) {
-      if (!node.children || treeRequests.has(node.path)) {
-        const children = await loadTreeChildren(node.path)
-        if (locationId !== treeLocationId) return
-        if (!node.children?.length) node.children = children
-        node.lazy = false
-      }
-      const child = node.children.find(item => comparableTreePath(item.path) === comparableTreePath(crumb.path))
-      if (!child) return
-      ancestors.add(node.id)
-      node = child
-    }
-  } catch {
-    // 目录树定位失败时保留当前文件列表，展开节点仍可重试。
-    return
-  }
-  if (locationId !== treeLocationId) return
-  selectedTreePath.value = node.id
-  expandedTreePaths.value = [...new Set([...expandedTreePaths.value, ...ancestors])]
-  await nextTick()
-  if (locationId === treeLocationId) scrollToCurrentTreeNode()
-}
-
-watch([currentDir, treeNodes], () => { void locateCurrentTreeNode() })
-
 watch(() => route.query.folder, () => {
   if (route.name !== 'mediafile') return
   const target = route.query.folder && typeof window.history.state?.fileDirectory === 'string'
@@ -337,12 +231,7 @@ const visibleBreadcrumbs = computed(() => {
 })
 
 function openPath() {
-  pathInput.value = currentDir.value
   pathVisible.value = true
-}
-
-async function navigateFromPath(path: string) {
-  if (await navigateDirectory(path)) pathVisible.value = false
 }
 
 async function copyPath() {
@@ -358,13 +247,76 @@ function isDir(f: FileItem): boolean {
   return !f.ext || f.type === 'dir'
 }
 
-const directoryItems = computed(() =>
-  [...files.value].sort((a, b) => Number(isDir(b)) - Number(isDir(a)))
-)
+const childDirectories = computed(() => files.value.filter(isDir))
+const directoryFiles = computed(() => files.value.filter(file => !isDir(file)))
 
-function clickItem(f: FileItem) {
-  if (isDir(f)) void navigateDirectory(f.path)
-  else openFileDetails(f)
+function closePathSuggestions() {
+  clearTimeout(suggestionTimer)
+  suggestionRequest += 1
+  activeSuggestion.value = -1
+  pathSuggestions.value = []
+}
+
+function suggestPath(value: string | number | null) {
+  pathInput.value = typeof value === 'string' ? value : ''
+  closePathSuggestions()
+  const path = pathInput.value.replace(/\\/g, '/')
+  const lastSlash = path.lastIndexOf('/')
+  if (lastSlash < 0 || (!path.startsWith('/') && !/^[A-Za-z]:\//.test(path))) return
+
+  const folder = path.slice(0, lastSlash + 1)
+  const prefix = path.slice(lastSlash + 1).toLocaleLowerCase()
+  const filter = (entries: FileItem[]) =>
+    entries.filter(entry => entry.name.toLocaleLowerCase().startsWith(prefix)).slice(0, 10)
+
+  if (folder.replace(/\/+$/, '') === currentDir.value.replace(/\/+$/, '')) {
+    pathSuggestions.value = filter(childDirectories.value)
+    return
+  }
+
+  const requestId = suggestionRequest
+  suggestionTimer = setTimeout(async () => {
+    try {
+      const res = await doAction<SubPathResult>('get_sub_path', {
+        dir: folder, filter: 'ONLYDIR', strict_directory: true
+      })
+      if (requestId === suggestionRequest && res.code === 0) {
+        pathSuggestions.value = filter((res.data ?? []).filter(isDir))
+      }
+    } catch {
+      // 联想失败时仍可直接输入并前往。
+    }
+  }, 250)
+}
+
+function movePathSuggestion(event: KeyboardEvent) {
+  if (event.isComposing || !pathSuggestions.value.length) return
+  event.preventDefault()
+  const last = pathSuggestions.value.length - 1
+  if (event.key === 'ArrowDown') activeSuggestion.value = activeSuggestion.value >= last ? 0 : activeSuggestion.value + 1
+  else activeSuggestion.value = activeSuggestion.value <= 0 ? last : activeSuggestion.value - 1
+  void nextTick(() => {
+    const option = document.getElementById(`directory-path-option-${activeSuggestion.value}`)
+    const list = option?.parentElement
+    if (!option || !list) return
+    const row = option.getBoundingClientRect()
+    const popup = list.getBoundingClientRect()
+    if (row.top < popup.top) list.scrollTop += row.top - popup.top
+    else if (row.bottom > popup.bottom) list.scrollTop += row.bottom - popup.bottom
+  })
+}
+
+function choosePathSuggestion(entry: FileItem) {
+  closePathSuggestions()
+  pathInput.value = entry.path
+  void navigateDirectory(entry.path)
+}
+
+function submitPath(event: Event) {
+  event.preventDefault()
+  const entry = pathSuggestions.value[activeSuggestion.value]
+  if (entry) choosePathSuggestion(entry)
+  else if (pathInput.value.trim()) void navigateDirectory(pathInput.value)
 }
 
 const fileDetailsVisible = ref(false)
@@ -827,12 +779,8 @@ async function deleteSelectedHardlinks() {
     <PageHeader title="文件管理">
       <template #actions>
         <q-btn flat icon="refresh" label="刷新" :loading="loading && pendingDirectory === currentDir" @click="load()" />
-        <q-btn-dropdown outline color="primary" label="目录操作" auto-close>
-          <q-list>
-            <q-item clickable @click="openTransferAll"><q-item-section>转移当前目录</q-item-section></q-item>
-            <q-item clickable @click="openHardlinkAll"><q-item-section>查询当前目录硬链接</q-item-section></q-item>
-          </q-list>
-        </q-btn-dropdown>
+        <q-btn flat icon="link" label="查硬链接" aria-label="查询当前目录硬链接" @click="openHardlinkAll" />
+        <q-btn unelevated color="primary" icon="upload" label="转移当前目录" :disable="!directoryLoaded" @click="openTransferAll" />
       </template>
     </PageHeader>
 
@@ -848,55 +796,79 @@ async function deleteSelectedHardlinks() {
           </li>
         </ol>
       </nav>
-      <q-btn flat icon="account_tree" label="目录树" class="compact-tree-trigger" @click="treeVisible = true" />
-      <q-btn flat icon="folder_open" label="查看路径" @click="openPath" />
+      <q-btn flat round icon="content_copy" aria-label="复制当前路径" @click="copyPath" />
+      <form class="direct-path-entry" @submit="submitPath">
+        <div class="path-combobox">
+          <q-input :model-value="pathInput" outlined dense label="目录路径" autocomplete="off"
+            autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list"
+            :aria-expanded="Boolean(pathSuggestions.length)"
+            :aria-controls="pathSuggestions.length ? 'directory-path-options' : undefined"
+            :aria-activedescendant="activeSuggestion >= 0 ? `directory-path-option-${activeSuggestion}` : undefined"
+            @update:model-value="suggestPath" @blur="closePathSuggestions"
+            @keydown.down="movePathSuggestion" @keydown.up="movePathSuggestion"
+            @keydown.esc.stop="closePathSuggestions" />
+          <ul v-if="pathSuggestions.length" id="directory-path-options" class="path-suggestions"
+            role="listbox" aria-label="目录联想">
+            <li v-for="(entry, index) in pathSuggestions" :id="`directory-path-option-${index}`" :key="entry.path"
+              role="option" :aria-selected="index === activeSuggestion"
+              @pointerdown.prevent @click="choosePathSuggestion(entry)">
+              <q-icon name="folder" aria-hidden="true" />
+              <span>{{ entry.name }}</span>
+            </li>
+          </ul>
+        </div>
+        <q-btn unelevated color="primary" type="submit" label="前往" :disable="!pathInput.trim()" />
+      </form>
     </section>
 
     <q-banner v-if="directoryError" class="directory-error" aria-live="polite" inline-actions>
       {{ directoryError.message }} · {{ directoryError.path }}
-      <template #action><q-btn flat label="重试" @click="load(directoryError.path)" /></template>
+      <template #action><q-btn flat label="重试" @click="navigateDirectory(directoryError.path)" /></template>
     </q-banner>
     <div class="directory-progress" role="status">
       <template v-if="loading">正在读取 {{ pendingDirectory }}</template>
     </div>
 
     <div class="file-browser">
-      <section class="dir-panel" aria-labelledby="file-tree-title">
-        <h2 id="file-tree-title" class="browser-heading">目录</h2>
-        <div ref="desktopTreeBody" class="tree-body">
-          <p v-if="treeError" class="muted">{{ treeError }} <q-btn flat label="重试" @click="loadRootTree" /></p>
-          <q-tree v-else v-model:expanded="expandedTreePaths" :selected="selectedTreePath" :nodes="treeNodes"
-            node-key="id" no-connectors no-transition selected-color="primary"
-            @update:selected="handleTreeSelect" @lazy-load="treeLazyLoad">
-            <template #default-header="prop">
-              <div class="tree-node" :data-current-directory="prop.node.id === selectedTreePath ? '' : undefined">
-                <q-icon name="folder" aria-hidden="true" /><span>{{ prop.node.label }}</span>
-              </div>
-            </template>
-          </q-tree>
+      <section class="dir-panel" aria-labelledby="file-directory-title" :aria-busy="loading">
+        <header class="browser-heading">
+          <h2 id="file-directory-title">目录</h2>
+          <span v-if="directoryLoaded" class="muted">{{ childDirectories.length }} 项</span>
+        </header>
+        <div v-if="loading && !directoryLoaded" class="directory-skeleton" aria-hidden="true">
+          <q-skeleton v-for="row in 3" :key="row" type="rect" height="44px" />
         </div>
+        <p v-else-if="directoryLoaded && !childDirectories.length" class="directory-empty">没有子目录</p>
+        <ul v-else class="directory-list">
+          <li v-for="folder in childDirectories" :key="folder.path">
+            <button type="button" class="directory-link" @click="navigateDirectory(folder.path)">
+              <q-icon name="folder" size="22px" aria-hidden="true" />
+              <span>{{ folder.name || folder.path }}</span>
+              <q-icon name="chevron_right" aria-hidden="true" />
+            </button>
+          </li>
+        </ul>
       </section>
 
       <section class="file-panel" aria-labelledby="file-list-title" :aria-busy="loading">
-        <header class="browser-heading file-heading">
-          <h2 id="file-list-title">目录与文件</h2>
-          <span v-if="directoryLoaded" class="muted">{{ directoryItems.length }} 项</span>
+        <header class="browser-heading">
+          <h2 id="file-list-title">文件</h2>
+          <span v-if="directoryLoaded" class="muted">{{ directoryFiles.length }} 项</span>
         </header>
         <div v-if="loading && !directoryLoaded" class="directory-skeleton" aria-hidden="true">
           <q-skeleton v-for="row in 4" :key="row" type="rect" height="44px" />
         </div>
-        <div v-else-if="directoryLoaded && !directoryItems.length" class="empty-state">此目录没有可显示的文件或子目录</div>
+        <div v-else-if="directoryLoaded && !directoryFiles.length" class="empty-state">此目录没有可显示的媒体或字幕文件</div>
         <ul v-else class="file-list">
-          <li v-for="row in directoryItems" :key="row.path" class="file-card" :data-file-path="row.path" tabindex="-1">
+          <li v-for="row in directoryFiles" :key="row.path" class="file-card" :data-file-path="row.path" tabindex="-1">
             <div class="file-top">
-              <button class="file-name-button" type="button" @click="clickItem(row)">
-                <q-icon :name="isDir(row) ? 'folder' : 'description'" size="22px" aria-hidden="true" />
+              <button class="file-name-button" type="button" @click="openFileDetails(row)">
+                <q-icon name="description" size="22px" aria-hidden="true" />
                 <span>{{ row.name }}</span>
-                <q-icon v-if="isDir(row)" name="chevron_right" aria-hidden="true" />
               </button>
-              <span v-if="!isDir(row) && row.size" class="file-size">{{ row.size }}</span>
+              <span v-if="row.size" class="file-size">{{ row.size }}</span>
               <span v-if="subtitleLoading[row.path]" class="muted" role="status">正在下载字幕…</span>
-              <div v-if="!isDir(row)" class="file-ops">
+              <div class="file-ops">
                 <q-btn flat color="primary" icon="handyman" label="识别" :loading="nameTestLoading[row.path]" @click="doNameTest(row)" />
                 <q-btn flat color="primary" icon="upload" label="转移" class="wide-transfer-action" @click="openTransfer(row)" />
                 <q-btn flat round icon="more_horiz" :aria-label="`更多操作：${row.name}`">
@@ -927,28 +899,6 @@ async function deleteSelectedHardlinks() {
       </section>
     </div>
 
-    <q-dialog v-model="treeVisible" @show="scrollToCurrentTreeNode">
-      <q-card class="dialog-card">
-        <q-card-section class="dialog-title">
-          <h2 class="dialog-heading">目录树</h2>
-          <q-btn flat round icon="close" aria-label="关闭目录树" v-close-popup />
-        </q-card-section>
-        <div ref="compactTreeBody" class="tree-body">
-          <p v-if="treeError" class="muted">{{ treeError }} <q-btn flat label="重试" @click="loadRootTree" /></p>
-          <q-tree v-else v-model:expanded="expandedTreePaths" :selected="selectedTreePath" :nodes="treeNodes"
-            node-key="id" no-connectors no-transition selected-color="primary"
-            @update:selected="async path => { if (path && await navigateDirectory(path)) treeVisible = false }"
-            @lazy-load="treeLazyLoad">
-            <template #default-header="prop">
-              <div class="tree-node" :data-current-directory="prop.node.id === selectedTreePath ? '' : undefined">
-                <q-icon name="folder" aria-hidden="true" /><span>{{ prop.node.label }}</span>
-              </div>
-            </template>
-          </q-tree>
-        </div>
-      </q-card>
-    </q-dialog>
-
     <q-dialog v-model="pathVisible" :maximized="$q.screen.lt.sm">
       <q-card class="dialog-card">
         <q-card-section class="dialog-title">
@@ -960,17 +910,12 @@ async function deleteSelectedHardlinks() {
             <ol class="path-levels">
               <li v-for="crumb in breadcrumbs" :key="crumb.path">
                 <span v-if="crumb.path === currentDir" aria-current="location">{{ crumb.name }}</span>
-                <q-btn v-else flat no-caps :label="crumb.name" @click="navigateFromPath(crumb.path)" />
+                <q-btn v-else flat no-caps :label="crumb.name" @click="async () => { if (await navigateDirectory(crumb.path)) pathVisible = false }" />
               </li>
             </ol>
           </nav>
           <p class="full-directory-path">{{ currentDir }}</p>
           <q-btn flat icon="content_copy" label="复制完整路径" @click="copyPath" />
-          <q-form class="path-entry" @submit.prevent="navigateFromPath(pathInput)">
-            <q-input v-model="pathInput" outlined label="输入路径前往" :rules="[value => Boolean(value.trim()) || '请输入目录路径']" />
-            <q-btn unelevated color="primary" label="前往" type="submit" :loading="loading" />
-          </q-form>
-          <p v-if="directoryError" class="directory-error" role="alert">{{ directoryError.message }}</p>
         </q-card-section>
       </q-card>
     </q-dialog>
@@ -1164,27 +1109,48 @@ async function deleteSelectedHardlinks() {
   background: var(--surface);
 }
 .path-card { display: flex; align-items: center; flex-wrap: wrap; padding: 0.375rem 0.5rem; gap: 0.375rem; }
-.path-card :deep(.q-btn), .file-ops :deep(.q-btn), .path-entry :deep(.q-btn), .transfer-footer :deep(.q-btn) { min-block-size: 44px; }
+.path-card :deep(.q-btn), .file-ops :deep(.q-btn), .direct-path-entry :deep(.q-btn), .transfer-footer :deep(.q-btn) { min-block-size: 44px; }
 .path-crumbs { flex: 1; min-inline-size: 0; }
 .path-crumbs ol, .path-levels { display: flex; align-items: center; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
 .path-crumbs li { display: flex; align-items: center; gap: 0.25rem; min-inline-size: 0; max-inline-size: 100%; }
 .path-crumbs span, .path-levels span { padding: 0.5rem; font-weight: 600; overflow-wrap: anywhere; }
 .path-crumbs :deep(.q-btn), .path-levels :deep(.q-btn) { max-inline-size: 100%; overflow-wrap: anywhere; }
 .path-levels { gap: 0.25rem; }
-.path-entry { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: 0.5rem; margin-block-start: 1rem; }
+.direct-path-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; flex: 1 1 100%; min-inline-size: 0; padding: 0.25rem; }
+.path-combobox { position: relative; min-inline-size: 0; }
+.path-suggestions {
+  position: absolute; inset-inline: 0; inset-block-start: calc(100% + 0.25rem); z-index: 10;
+  max-block-size: min(16rem, 40dvh); overflow: auto; list-style: none;
+  margin: 0; padding: 0.25rem; background: var(--surface-raised); color: var(--text-primary);
+  border: 1px solid var(--control-border); border-radius: 0.5rem;
+}
+.path-suggestions li {
+  display: flex; align-items: center; gap: 0.5rem; min-block-size: 44px; padding: 0.375rem 0.625rem;
+  overflow-wrap: anywhere; cursor: pointer; border-radius: 0.375rem;
+}
+.path-suggestions .q-icon { flex-shrink: 0; color: var(--q-primary); }
+.path-suggestions li:hover, .path-suggestions li[aria-selected="true"] { background: var(--primary-soft); }
 .full-directory-path { padding: 0.75rem; background: var(--surface-muted); border-radius: 0.5rem; overflow-wrap: anywhere; }
 .directory-progress { color: var(--text-secondary); font-size: 0.875rem; overflow-wrap: anywhere; padding-block: 0.5rem; }
 .directory-error { padding: 0.75rem; margin-block: 0.5rem; border-radius: 0.5rem; background: var(--surface-muted); color: var(--text-primary); border-inline-start: 3px solid var(--q-negative); overflow-wrap: anywhere; }
 .file-browser { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-items: start; }
-.dir-panel { display: none; }
-.file-panel { min-inline-size: 0; }
-.browser-heading { font-size: 1rem; font-weight: 650; margin: 0; padding: 0.875rem 1rem; border-block-end: 1px solid var(--border-subtle); }
-.file-heading { display: flex; align-items: baseline; gap: 0.5rem; }
-.file-heading h2, .dialog-heading { font-size: 1.125rem; line-height: 1.4; margin: 0; }
-.tree-body { padding: 0.75rem; overflow: auto; max-block-size: 68vh; max-block-size: 68dvh; }
-.tree-node { display: flex; align-items: center; gap: 0.375rem; min-width: 0; }
-.tree-node span { overflow-wrap: anywhere; }
-.tree-node .q-icon { color: var(--q-primary); }
+.dir-panel, .file-panel { min-inline-size: 0; }
+.browser-heading {
+  display: flex; align-items: center; gap: 0.5rem; min-block-size: 3.25rem; box-sizing: border-box;
+  padding: 0.5rem 1rem; border-block-end: 1px solid var(--border-subtle);
+}
+.browser-heading h2, .dialog-heading { font-size: 1.125rem; line-height: 1.4; margin: 0; }
+.directory-list { list-style: none; margin: 0; padding: 0; max-block-size: 14rem; overflow: auto; }
+.directory-link {
+  display: flex; align-items: center; gap: 0.625rem; min-block-size: 44px; inline-size: 100%;
+  padding: 0.5rem 0.875rem; border: 0; background: transparent; text-align: start;
+  font: inherit; color: var(--text-primary); cursor: pointer;
+}
+.directory-link span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.directory-link .q-icon { flex-shrink: 0; color: var(--q-primary); }
+.directory-link:hover { background: var(--primary-soft); }
+.directory-list li + li { border-block-start: 1px solid var(--border-subtle); }
+.directory-empty { padding: 0.75rem 1rem; margin: 0; color: var(--text-secondary); }
 .directory-skeleton { display: grid; gap: 0.5rem; padding: 1rem; }
 .file-list { margin: 0; padding: 0; list-style: none; }
 .file-card { padding: 0.625rem 0.875rem; border-block-end: 1px solid var(--border-subtle); scroll-margin-block: calc(var(--app-header-height) + 1rem); }
@@ -1207,8 +1173,8 @@ async function deleteSelectedHardlinks() {
 .dialog-title { justify-content: space-between; gap: 0.5rem; }
 @container (min-width: 62rem) {
   .file-browser { grid-template-columns: minmax(15rem, 16rem) minmax(0, 1fr); }
-  .path-card :deep(.compact-tree-trigger) { display: none; }
-  .dir-panel { display: block; position: sticky; inset-block-start: calc(var(--app-header-height) + 1rem); }
+  .directory-list { max-block-size: 68dvh; }
+  .dir-panel { position: sticky; inset-block-start: calc(var(--app-header-height) + 1rem); }
   .file-top { grid-template-columns: minmax(0, 1fr) 5.5rem auto; gap: 0.75rem; }
   .file-ops { grid-column: 3; }
   .file-ops :deep(.wide-transfer-action) { display: inline-flex; }
@@ -1270,11 +1236,8 @@ async function deleteSelectedHardlinks() {
   .form-row > * { width: 100%; }
   .hardlink-actions { align-items: flex-start; }
   .hardlink-dialog, .tmdb-dialog { width: 100%; max-width: none; min-height: 100dvh; }
-  .path-card :deep(.compact-tree-trigger) { display: none; }
   .path-crumbs li:not(:last-child) { display: none; }
   .path-crumbs li:last-child > .q-icon { display: none; }
-  .path-card { flex-wrap: nowrap; }
-  .path-card > :last-child { flex-shrink: 0; }
 }
 @media (max-width: 599px) {
   .name-result-dialog { width: 100%; min-height: 100dvh; border-radius: 0; }
