@@ -16,6 +16,8 @@ const loading = ref(false)
 const loadError = ref('')
 const list = ref<RssHistoryItem[]>([])
 const activeType = ref<RssType | ''>('')
+const keyword = ref('')
+let requestId = 0
 const page = ref(1)
 const pageSize = 30
 const total = ref(0)
@@ -46,11 +48,12 @@ onMounted(() => {
 })
 
 async function load() {
-  if (loading.value) return
+  const token = ++requestId
   loading.value = true
   loadError.value = ''
   try {
-    const res = await getRssHistory(activeType.value || undefined, page.value, pageSize)
+    const res = await getRssHistory(activeType.value || undefined, page.value, pageSize, (keyword.value || '').trim())
+    if (token !== requestId) return
     if (res.code === 0) {
       list.value = res.result || []
       total.value = res.total ?? 0
@@ -58,9 +61,10 @@ async function load() {
       loadError.value = res.msg || '获取订阅历史失败'
     }
   } catch (error) {
+    if (token !== requestId) return
     loadError.value = error instanceof Error ? error.message : '获取订阅历史失败'
   } finally {
-    loading.value = false
+    if (token === requestId) loading.value = false
   }
 }
 
@@ -93,6 +97,7 @@ async function onDelete(item: RssHistoryItem) {
     const res = await deleteRssHistory(item.ID)
     if (res.code === 0) {
       modal.success('删除成功')
+      if (list.value.length === 1 && page.value > 1) page.value--
       await load()
     } else modal.error(res.msg || '删除失败')
   } catch (error) {
@@ -110,7 +115,7 @@ function onReRss(item: RssHistoryItem) {
   reRssInitial.value = {
     name: item.NAME || '',
     year: item.YEAR || '',
-    season: item.SEASON || '',
+    season: item.SEASON ? String(item.SEASON).replace(/^S/, '').padStart(2, '0') : '',
     totalEp: item.TOTAL ? String(item.TOTAL) : '',
     currentEp: item.START ? String(item.START) : ''
   }
@@ -158,14 +163,15 @@ function goBack() {
 
     <q-card flat bordered class="history-card">
       <q-card-section class="row items-center q-py-sm">
-        <div class="text-caption text-secondary">{{ countLabel }}</div>
+        <q-input v-model="keyword" outlined dense clearable debounce="300" label="搜索历史片名" class="q-mr-md" @update:model-value="onPageChange(1)" />
+        <div class="text-caption">{{ countLabel }}</div>
         <q-space />
         <q-spinner-dots v-if="loading" color="primary" size="20px" />
       </q-card-section>
       <q-separator />
 
       <q-table
-        v-if="!$q.screen.lt.sm"
+        v-if="$q.screen.gt.sm"
         flat
         :rows="list"
         :columns="columns"

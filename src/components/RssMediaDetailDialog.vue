@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { removeRssMedia, refreshRss, type RssMediaItem, type RssType } from '@/api/rss'
 import { useModalStore } from '@/stores/modal'
 import PosterPreview from './PosterPreview.vue'
 
-const props = defineProps<{ modelValue: boolean; item: RssMediaItem | null; type: RssType }>()
+const props = defineProps<{ modelValue: boolean; item: RssMediaItem | null; type: RssType; refreshing: boolean }>()
 const emit = defineEmits<{
   (event: 'update:modelValue', value: boolean): void
   (event: 'edit', rssid: string | number): void
@@ -22,7 +22,7 @@ function stateMeta(state?: string) {
   if (state === 'D') return { label: '队列中', color: 'info' }
   if (state === 'S') return { label: '正在搜索', color: 'warning' }
   if (state === 'R') return { label: '正在订阅', color: 'positive' }
-  return { label: '完成', color: 'primary' }
+  return { label: '状态未知', color: 'grey-7' }
 }
 
 function progressOf(value: RssMediaItem) {
@@ -32,7 +32,8 @@ function progressOf(value: RssMediaItem) {
 
 function doneOf(value: RssMediaItem) {
   if (!value.total || value.total <= 0) return ''
-  return `${value.total - (value.lack || 0)}/${value.total}`
+  if (value.lack == null) return '共 ' + value.total + ' 集'
+  return Math.max(0, value.total - value.lack) + ' / ' + value.total + ' 集'
 }
 
 async function onRemove() {
@@ -48,17 +49,21 @@ async function onRemove() {
 
 function onEdit() { if (item.value) { visible.value = false; emit('edit', item.value.id) } }
 
-async function triggerRefresh(event: 'searched' | 'refreshed', message: string) {
-  if (!item.value) return
+const searching = ref(false)
+async function runSearch() {
+  if (!item.value || searching.value) return
+  searching.value = true
   try {
     const response = await refreshRss(item.value.id, props.type)
     if (response.code === 0) {
-      modal.success(message)
-      if (event === 'searched') emit('searched')
-      else emit('refreshed')
-    }
-    else modal.error(response.msg || `${message}失败`)
-  } catch (error) { modal.error(error instanceof Error ? error.message : `${message}失败`) }
+      modal.success('已提交订阅搜索，稍后可刷新查看状态')
+      emit('searched')
+    } else modal.error(response.msg || '提交订阅搜索失败')
+  } catch (error) {
+    modal.error(error instanceof Error ? error.message : '提交订阅搜索失败')
+  } finally {
+    searching.value = false
+  }
 }
 
 function goTmdb() {
@@ -74,17 +79,18 @@ function goTmdb() {
       <q-card-section class="row items-center q-pb-sm"><div class="text-h6 ellipsis">{{ item?.name || '' }}</div><q-space /><q-btn flat round icon="close" aria-label="关闭" v-close-popup /></q-card-section>
       <q-separator />
       <q-card-section v-if="item" class="detail-body">
-        <PosterPreview v-if="item.image" :src="item.image" class="detail-poster" fit="cover" ratio=".67"><template #error><div class="poster-placeholder"><q-icon name="movie" size="36px" /></div></template></PosterPreview>
+        <PosterPreview v-if="item.poster || item.image" :src="item.poster || item.image" class="detail-poster" fit="cover" ratio=".67"><template #error><div class="poster-placeholder"><q-icon name="movie" size="36px" /></div></template></PosterPreview>
         <div v-else class="detail-poster poster-placeholder"><q-icon name="movie" size="36px" /></div>
         <div class="detail-content">
           <div class="detail-title"><span :class="{ 'tmdb-link': item.tmdbid }" @click="goTmdb">{{ item.name }}</span><span v-if="item.year" class="muted">（{{ item.year }}）</span><span v-if="item.season && item.season !== 'S00'" class="muted">{{ item.season }}</span><q-badge v-if="item.vote" color="warning" class="q-ml-sm" :label="item.vote" /></div>
-          <div class="detail-meta"><q-badge :color="stateMeta(item.state).color" :label="stateMeta(item.state).label" /><span v-if="doneOf(item)" class="muted">{{ doneOf(item) }}</span><q-linear-progress v-if="type === 'TV' && item.total && item.total > 0" :value="progressOf(item) / 100" color="primary" size="6px" class="detail-progress" /></div>
+          <div class="detail-meta"><q-badge :color="stateMeta(item.state).color" :label="stateMeta(item.state).label" /><span v-if="doneOf(item)" class="muted">{{ doneOf(item) }}</span><q-linear-progress v-if="type === 'TV' && item.total && item.total > 0 && item.lack != null" :value="progressOf(item) / 100" color="primary" size="6px" class="detail-progress" /></div>
           <div v-if="item.overview" class="detail-overview">{{ item.overview }}</div>
           <div v-if="hasBadges" class="detail-badges"><q-chip v-if="item.over_edition" dense color="negative" text-color="white" label="洗版" /><q-chip v-if="item.fuzzy_match" dense color="warning" text-color="white" label="模糊匹配" /><q-chip v-if="item.filter_restype" dense outline :label="item.filter_restype" /><q-chip v-if="item.filter_pix" dense outline :label="item.filter_pix" /><q-chip v-if="item.filter_team" dense outline :label="item.filter_team" /></div>
-          <div v-if="item.search_sites?.length" class="site-row"><span>索引器</span><q-chip v-for="site in item.search_sites" :key="site" dense color="positive" outline :label="site" /></div>
+          <div v-if="item.save_path" class="site-row"><span>保存路径</span>{{ item.save_path }}</div>
+          <div v-if="item.search_sites?.length" class="site-row"><span>索引器</span><q-chip v-for="site in item.search_sites" :key="site" dense color="primary" outline :label="site" /></div>
         </div>
       </q-card-section>
-      <q-card-actions align="right" class="detail-actions"><q-btn flat icon="edit" :label="$q.screen.lt.sm ? '' : '编辑'" aria-label="编辑" @click="onEdit" /><q-btn flat color="negative" icon="delete" :label="$q.screen.lt.sm ? '' : '取消订阅'" aria-label="取消订阅" @click="onRemove" /><q-btn outline icon="search" :label="$q.screen.lt.sm ? '' : '搜索'" aria-label="搜索" @click="triggerRefresh('searched', '已触发搜索')" /><q-btn outline icon="refresh" :label="$q.screen.lt.sm ? '' : '刷新'" aria-label="刷新" @click="triggerRefresh('refreshed', '已触发刷新')" /><q-btn color="primary" unelevated icon="close" :label="$q.screen.lt.sm ? '' : '关闭'" aria-label="关闭" v-close-popup /></q-card-actions>
+      <q-card-actions align="right" class="detail-actions"><q-btn flat icon="edit" :label="$q.screen.lt.sm ? '' : '编辑'" aria-label="编辑" @click="onEdit" /><q-btn flat color="negative" icon="delete" :label="$q.screen.lt.sm ? '' : '取消订阅'" aria-label="取消订阅" @click="onRemove" /><q-btn outline icon="search" :label="$q.screen.lt.sm ? '' : '搜索'" aria-label="搜索" :loading="searching" :disable="item?.state === 'S'" @click="runSearch" /><q-btn outline icon="refresh" :label="$q.screen.lt.sm ? '' : '刷新'" aria-label="刷新" :loading="refreshing" @click="emit('refreshed')" /><q-btn color="primary" unelevated icon="close" :label="$q.screen.lt.sm ? '' : '关闭'" aria-label="关闭" v-close-popup /></q-card-actions>
     </q-card>
   </q-dialog>
 </template>
@@ -94,7 +100,7 @@ function goTmdb() {
 .detail-body { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 20px; }
 .detail-poster { width: 180px; height: 270px; border-radius: 8px; background: var(--surface-muted); }
 .poster-placeholder { display: grid; place-items: center; color: var(--text-secondary); }
-.detail-content { min-width: 0; }
+.detail-content { min-width: 0; overflow-wrap: anywhere; }
 .detail-title { color: var(--text-primary); font-size: 18px; font-weight: 650; line-height: 1.45; }
 .tmdb-link { color: var(--q-primary); cursor: pointer; }
 .muted { margin-left: 5px; color: var(--text-secondary); font-size: 13px; font-weight: 400; }

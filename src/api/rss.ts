@@ -87,9 +87,10 @@ export function getTvRssList(): Promise<RssListResult> {
   return doAction<RssListResult>('get_tv_rss_list', {})
 }
 
-export function getRssHistory(type?: RssType, page = 1, pageSize = 30): Promise<RssHistoryResult> {
+export function getRssHistory(type?: RssType, page = 1, pageSize = 30, keyword = ''): Promise<RssHistoryResult> {
   const params: Record<string, string | number> = { page, page_size: pageSize }
   if (type) params.type = type
+  if (keyword) params.keyword = keyword
   return doAction<RssHistoryResult>('get_rss_history', params)
 }
 

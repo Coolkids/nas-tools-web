@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type { QVirtualScroll } from 'quasar'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useQuasar } from 'quasar'
 import { doAction } from '@/api'
 import { getMovieRssList, getTvRssList, type RssMediaItem } from '@/api/rss'
+import { proxyDoubanImage } from '@/api/discovery'
 import PageHeader from '@/components/PageHeader.vue'
-import { useModalStore } from '@/stores/modal'
-import PosterPreview from '@/components/PosterPreview.vue'
 
 interface CalendarEvent {
   id: string | number
@@ -17,281 +16,212 @@ interface CalendarEvent {
   type: string
   rssid?: string | number
 }
+type CalendarResponse = Partial<CalendarEvent> & { code: number; events?: CalendarEvent[] }
 
-interface ScheduleDateRow {
-  kind: 'date'
-  key: string
-  date: string
-}
-
-interface ScheduleEventRow {
-  kind: 'event'
-  key: string
-  date: string
-  event: CalendarEvent
-}
-
-interface ScheduleEmptyRow {
-  kind: 'empty'
-  key: string
-  date: string
-}
-
-type ScheduleRow = ScheduleDateRow | ScheduleEventRow | ScheduleEmptyRow
-
-const modal = useModalStore()
+const $q = useQuasar()
+const mode = ref<'month' | 'week' | 'schedule'>($q.screen.lt.sm ? 'schedule' : 'month')
+const modes = [{ label: '月历', value: 'month' }, { label: '周历', value: 'week' }, { label: '日程', value: 'schedule' }]
 const loading = ref(false)
 const loadError = ref('')
-const currentDate = ref(new Date())
+const current = ref(new Date())
 const events = ref<CalendarEvent[]>([])
-const scheduleVirtualScroll = ref<QVirtualScroll | null>(null)
-const viewMode = ref<'week' | 'month' | 'schedule'>('week')
-const viewOptions = [
-  { label: '周', value: 'week', icon: 'view_week' },
-  { label: '月', value: 'month', icon: 'calendar_month' },
-  { label: '日程', value: 'schedule', icon: 'view_agenda' }
-]
-const dayNames = ['日', '一', '二', '三', '四', '五', '六']
-const dayNamesLong = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
-
-onMounted(load)
+const strip = ref<HTMLElement>()
+const today = ref(new Date())
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const weekdays = ['一', '二', '三', '四', '五', '六', '日']
+let disposed = false
 
 async function load() {
   if (loading.value) return
   loading.value = true
   loadError.value = ''
+  const collected: CalendarEvent[] = []
+  const jobs: Array<{ media: RssMediaItem; movie: boolean }> = []
+  const errors: string[] = []
+  let missing = 0
   try {
-    const [movieRes, tvRes] = await Promise.all([getMovieRssList(), getTvRssList()])
-    const movieItems: RssMediaItem[] = movieRes.code === 0 ? Object.values(movieRes.result || {}) : []
-    const tvItems: RssMediaItem[] = tvRes.code === 0 ? Object.values(tvRes.result || {}) : []
-    const collected: CalendarEvent[] = []
-    await Promise.all(movieItems.map(async (media) => {
-      try {
-        const result = await doAction<{ code: number; id?: string | number; title?: string; start?: string; poster?: string; vote_average?: string | number; year?: string; type?: string; rssid?: string | number }>('movie_calendar_data', { id: media.tmdbid, rssid: media.id })
-        if (result.code === 0 && result.start) collected.push({ id: result.id ?? media.id, title: result.title ?? media.name, start: result.start, poster: result.poster, vote_average: result.vote_average, year: result.year, type: result.type ?? '电影', rssid: result.rssid ?? media.id })
-      } catch { /* one unavailable calendar item should not block the page */ }
-    }))
-    await Promise.all(tvItems.map(async (media) => {
-      try {
-        const season = media.season ? parseInt((media.season as string).replace('S', ''), 10) : undefined
-        const result = await doAction<{ code: number; events?: CalendarEvent[] }>('tv_calendar_data', { id: media.tmdbid, season, name: media.name, rssid: media.id })
-        if (result.code === 0 && result.events) collected.push(...result.events)
-      } catch { /* one unavailable calendar item should not block the page */ }
-    }))
-    events.value = collected.sort((a, b) => a.start.localeCompare(b.start))
-  } catch (error) {
-    loadError.value = error instanceof Error ? error.message : '获取日历数据失败'
+    const lists = await Promise.allSettled([getMovieRssList(), getTvRssList()])
+    lists.forEach((response, index) => {
+      const movie = index === 0
+      if (response.status === 'rejected' || response.value.code !== 0) {
+        errors.push((movie ? '电影' : '剧集') + '订阅读取失败')
+        return
+      }
+      for (const media of Object.values(response.value.result || {})) {
+        if (media.tmdbid) jobs.push({ media, movie })
+        else missing++
+      }
+    })
+    // 按订阅查询远程日期，限制并发，离开页面后停止领取新任务。
+    async function worker() {
+      while (!disposed) {
+        const job = jobs.pop()
+        if (!job) return
+        const { media, movie } = job
+        try {
+          const season = media.season ? Number(media.season.replace(/^S/, '')) : undefined
+          const result = await doAction<CalendarResponse>(movie ? 'movie_calendar_data' : 'tv_calendar_data', {
+            id: String(media.tmdbid), rssid: media.id, name: media.name, season
+          })
+          if (result.code !== 0) { missing++; continue }
+          // 豆瓣剧集只有单条上映日期，TMDB 剧集按集返回。
+          for (const entry of result.events ?? [result]) {
+            const start = entry.start?.slice(0, 10)
+            if (!start || !/^\d{4}-\d{2}-\d{2}$/.test(start)) continue
+            collected.push({
+              ...entry, start, id: media.tmdbid, rssid: media.id,
+              title: entry.title || media.name, type: movie ? 'MOV' : 'TV'
+            })
+          }
+        } catch { missing++ }
+      }
+    }
+    await Promise.all(Array.from({ length: 4 }, worker))
+    if (missing) errors.push(missing + ' 条订阅未能取得日期')
+    loadError.value = errors.join('，')
+    events.value = collected.sort((a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title, 'zh-CN', { numeric: true }))
+  } catch {
+    loadError.value = '无法读取订阅日程，请重试'
   } finally {
     loading.value = false
   }
 }
 
-function pad(value: number) { return value < 10 ? `0${value}` : `${value}` }
-function dateKey(date: Date) { return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` }
-function formatDate(date: Date) { return dateKey(date) }
-function monthLabel(date: Date) { return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月` }
-function isToday(date: Date) { const now = new Date(); return dateKey(date) === dateKey(now) }
-function dateFromKey(value: string) {
-  const [year, month, day] = value.split('-').map(Number)
-  return new Date(year, month - 1, day)
+function key(date: Date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
 }
-function eventsOf(date: Date) { const key = dateKey(date); return events.value.filter((event) => (event.start || '').slice(0, 10) === key) }
-function isMovie(event: CalendarEvent) { return event.type === '电影' || event.type === 'MOV' }
-const weekStart = computed(() => {
-  const date = new Date(currentDate.value)
-  const day = date.getDay()
-  date.setDate(date.getDate() - day + (day === 0 ? -6 : 1))
-  date.setHours(0, 0, 0, 0)
-  return date
+const active = computed(() => key(current.value))
+const month = computed(() => active.value.slice(0, 7))
+const days = computed(() => {
+  const year = current.value.getFullYear()
+  const m = current.value.getMonth()
+  const first = mode.value === 'week' ? current.value : new Date(year, m, 1)
+  const offset = mode.value === 'schedule' ? 0 : (first.getDay() + 6) % 7
+  const count = new Date(year, m + 1, 0).getDate()
+  const length = mode.value === 'week' ? 7 : mode.value === 'month' ? Math.ceil((offset + count) / 7) * 7 : count
+  return Array.from({ length }, (_, i) => new Date(year, m, first.getDate() - offset + i))
 })
-const weekDays = computed(() => Array.from({ length: 7 }, (_, index) => { const date = new Date(weekStart.value); date.setDate(date.getDate() + index); return date }))
-const weekLabel = computed(() => `${formatDate(weekDays.value[0])} ~ ${formatDate(weekDays.value[6])}`)
-
-const monthDays = computed(() => {
-  const first = new Date(currentDate.value.getFullYear(), currentDate.value.getMonth(), 1)
-  const startOffset = first.getDay() === 0 ? 6 : first.getDay() - 1
-  const start = new Date(first)
-  start.setDate(first.getDate() - startOffset)
-  return Array.from({ length: 42 }, (_, index) => { const date = new Date(start); date.setDate(start.getDate() + index); return date })
-})
-
-const groupedSchedule = computed(() => {
-  const map = new Map<string, CalendarEvent[]>()
-  for (const event of events.value) { const key = (event.start || '').slice(0, 10); if (!map.has(key)) map.set(key, []); map.get(key)!.push(event) }
-  const today = dateKey(new Date())
-  if (!map.has(today)) map.set(today, [])
-  return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b))
-})
-const todayKey = computed(() => dateKey(new Date()))
-const scheduleRows = computed<ScheduleRow[]>(() => {
-  const rows: ScheduleRow[] = []
-  for (const [date, dayEvents] of groupedSchedule.value) {
-    rows.push({ kind: 'date', key: `date-${date}`, date })
-    if (dayEvents.length) {
-      dayEvents.forEach((event, index) => rows.push({
-        kind: 'event',
-        key: `event-${event.id}-${event.start}-${index}`,
-        date,
-        event
-      }))
-    } else {
-      rows.push({ kind: 'empty', key: `empty-${date}`, date })
-    }
+const byDay = computed(() => {
+  const grouped = new Map<string, CalendarEvent[]>()
+  for (const event of events.value) {
+    const group = grouped.get(event.start) || []
+    group.push(event)
+    grouped.set(event.start, group)
   }
-  return rows
+  return grouped
 })
-const todayScheduleRowIndex = computed(() => scheduleRows.value.findIndex((row) => row.kind === 'date' && row.date === todayKey.value))
-const totalEvents = computed(() => events.value.length)
-
-function inCurrentMonth(date: Date) { return date.getMonth() === currentDate.value.getMonth() }
-function onPrev() { const date = new Date(currentDate.value); if (viewMode.value === 'week') date.setDate(date.getDate() - 7); else date.setMonth(date.getMonth() - 1); currentDate.value = date }
-function onNext() { const date = new Date(currentDate.value); if (viewMode.value === 'week') date.setDate(date.getDate() + 7); else date.setMonth(date.getMonth() + 1); currentDate.value = date }
-function onToday() { currentDate.value = new Date() }
-
-function scrollScheduleToToday() {
-  if (viewMode.value !== 'schedule') return
-  void nextTick(() => {
-    const index = todayScheduleRowIndex.value
-    if (index >= 0) scheduleVirtualScroll.value?.scrollTo(index, 'center-force')
-  })
+function eventsOf(day: Date) { return byDay.value.get(key(day)) || [] }
+const agenda = computed(() => {
+  if (mode.value === 'month') return [current.value]
+  return days.value.filter(day => key(day) === active.value || eventsOf(day).length)
+})
+const period = computed(() => mode.value === 'week'
+  ? key(days.value[0]) + ' 至 ' + key(days.value[6])
+  : current.value.getFullYear() + ' 年 ' + (current.value.getMonth() + 1) + ' 月')
+function move(step: number) {
+  const date = new Date(current.value)
+  if (mode.value === 'week') date.setDate(date.getDate() + 7 * step)
+  else date.setMonth(date.getMonth() + step, 1)
+  current.value = date
 }
-
-watch(viewMode, scrollScheduleToToday)
-watch(() => events.value.length, scrollScheduleToToday)
+function revealDay() {
+  const selected = strip.value?.querySelector<HTMLElement>('[aria-pressed=true]')
+  if (selected && strip.value) strip.value.scrollLeft = selected.offsetLeft - (strip.value.clientWidth - selected.clientWidth) / 2
+}
+async function selectDay(day: Date) {
+  current.value = day
+  await nextTick()
+  revealDay()
+  document.getElementById('agenda-' + key(day))?.scrollIntoView({ block: 'nearest' })
+}
+function goToday() {
+  today.value = new Date()
+  void selectDay(today.value)
+}
+watch([mode, active], revealDay, { flush: 'post' })
+onMounted(() => { revealDay(); void load() })
+onBeforeUnmount(() => { disposed = true })
 </script>
 
 <template>
-  <div class="page-shell rss-calendar">
-    <PageHeader title="订阅日历" description="电影与电视剧上线日程">
+  <div class="calendar">
+    <PageHeader title="订阅日历">
       <template #actions>
-        <q-btn-toggle v-model="viewMode" :options="viewOptions" unelevated toggle-color="primary" color="grey-2" text-color="grey-8" />
-        <div class="row no-wrap q-gutter-xs">
-          <q-btn flat round icon="chevron_left" aria-label="上一个周期" @click="onPrev" />
-          <q-btn outline label="今天" @click="onToday" />
-          <q-btn flat round icon="chevron_right" aria-label="下一个周期" @click="onNext" />
-        </div>
-        <q-btn outline icon="refresh" label="刷新" :loading="loading" @click="load" />
+        <q-btn-toggle v-model="mode" :options="modes" flat toggle-color="primary" />
+        <q-btn flat round icon="refresh" aria-label="刷新订阅日历" :loading="loading" @click="load" />
       </template>
     </PageHeader>
-
-    <q-banner v-if="loadError" class="q-mb-md" rounded inline-actions dense>
-      <template #avatar><q-icon name="error_outline" color="negative" /></template>
-      {{ loadError }}
-      <template #action><q-btn flat color="primary" label="重试" @click="load" /></template>
+    <q-banner v-if="loadError" rounded inline-actions class="q-mb-md">
+      {{ loadError }}<template #action><q-btn flat color="primary" label="重试" @click="load" /></template>
     </q-banner>
-
-    <q-card flat bordered class="calendar-card">
-      <q-inner-loading :showing="loading"><q-spinner-dots color="primary" size="40px" /></q-inner-loading>
-      <q-card-section class="calendar-heading">
-        <div class="text-subtitle1 text-weight-medium">{{ viewMode === 'month' ? monthLabel(currentDate) : viewMode === 'week' ? weekLabel : '全部订阅日程' }}</div>
-        <q-space />
-        <div class="row items-center q-gutter-xs"><q-badge color="positive" label="电影" /><q-badge color="primary" label="电视剧" /><span class="text-caption text-secondary">共 {{ totalEvents }} 个事件</span></div>
-      </q-card-section>
-      <q-separator />
-
-      <q-card-section v-if="viewMode === 'week'" class="week-scroll">
-        <div class="week-grid">
-          <div v-for="day in weekDays" :key="day.getTime()" class="week-col">
-            <div class="col-header" :class="{ 'is-today': isToday(day) }"><span class="col-day-name">星期{{ dayNames[day.getDay()] }}</span><span class="col-day-num">{{ day.getDate() }}</span></div>
-            <div class="col-events">
-              <div v-for="event in eventsOf(day)" :key="`${event.id}-${event.start}`" class="col-event" :class="isMovie(event) ? 'movie' : 'tv'">
-                <PosterPreview v-if="event.poster" :src="event.poster" class="event-poster-sm" fit="cover" /><div v-else class="event-poster-sm"><q-icon name="movie" size="14px" /></div>
-                <div class="event-info"><div class="event-title" :title="event.title">{{ event.title }}</div><q-badge :color="isMovie(event) ? 'positive' : 'primary'" :label="isMovie(event) ? '电影' : '剧集'" /></div>
-              </div>
-              <div v-if="!eventsOf(day).length" class="empty-day">—</div>
-            </div>
-          </div>
-        </div>
-      </q-card-section>
-
-      <q-card-section v-else-if="viewMode === 'month'" class="month-section">
-        <div class="month-weekdays"><div v-for="name in ['一', '二', '三', '四', '五', '六', '日']" :key="name">周{{ name }}</div></div>
-        <div class="month-grid">
-          <div v-for="day in monthDays" :key="day.getTime()" class="month-cell" :class="{ outside: !inCurrentMonth(day), today: isToday(day) }">
-            <div class="day-num">{{ day.getDate() }}</div>
-            <div class="event-list"><div v-for="event in eventsOf(day)" :key="`${event.id}-${event.start}`" class="event-item" :class="isMovie(event) ? 'movie' : 'tv'" :title="event.title">{{ event.title }}</div></div>
-          </div>
-        </div>
-      </q-card-section>
-
-      <q-card-section v-else class="schedule-section">
-        <q-virtual-scroll
-          ref="scheduleVirtualScroll"
-          :items="scheduleRows"
-          :virtual-scroll-item-size="78"
-          :virtual-scroll-slice-size="20"
-          :virtual-scroll-slice-ratio-before="1"
-          :virtual-scroll-slice-ratio-after="1"
-          class="schedule-view"
-          aria-label="订阅日程列表"
-        >
-          <template #default="{ item }">
-            <div :key="item.key" class="schedule-row">
-              <div v-if="item.kind === 'date'" class="schedule-date-header" :class="{ 'is-today': item.date === todayKey }">
-                <span class="schedule-date-label">{{ item.date }}</span>
-                <span class="schedule-date-weekday">{{ item.date === todayKey ? '今天 · ' : '' }}{{ dayNamesLong[dateFromKey(item.date).getDay()] }}</span>
-              </div>
-              <div v-else-if="item.kind === 'empty'" class="schedule-empty-day">今天暂无订阅事件</div>
-              <div v-else class="schedule-item" :class="isMovie(item.event) ? 'movie' : 'tv'">
-                <PosterPreview v-if="item.event.poster" :src="item.event.poster" class="schedule-poster" fit="cover" /><div v-else class="schedule-poster"><q-icon name="movie" size="20px" /></div>
-                <div class="schedule-info"><div class="schedule-title">{{ item.event.title }}</div><div class="schedule-meta"><q-badge :color="isMovie(item.event) ? 'positive' : 'primary'" :label="item.event.type" /><span v-if="item.event.vote_average" class="vote">★ {{ item.event.vote_average }}</span><span v-if="item.event.year" class="text-secondary">{{ item.event.year }}</span></div></div>
-              </div>
-            </div>
-          </template>
-        </q-virtual-scroll>
-      </q-card-section>
-    </q-card>
+    <div class="panel">
+      <header>
+        <q-btn flat round icon="chevron_left" aria-label="上一周期" @click="move(-1)" />
+        <strong>{{ period }}</strong>
+        <q-btn flat round icon="chevron_right" aria-label="下一周期" @click="move(1)" />
+        <q-space /><q-btn flat color="primary" label="今天" @click="goToday" />
+      </header>
+      <div class="note">今天按 {{ zone }} 确定，播出日期沿用来源标注</div>
+      <q-linear-progress v-if="loading" indeterminate aria-label="正在读取日程" />
+      <div ref="strip" :class="mode === 'month' ? 'month' : 'strip'" aria-label="选择日期">
+        <template v-if="mode === 'month'"><span v-for="name in weekdays" :key="name">周{{ name }}</span></template>
+        <button v-for="day in days" :key="key(day)" type="button" :aria-pressed="key(day) === active"
+          :aria-label="key(day) + '，' + eventsOf(day).length + ' 项'" :aria-current="key(day) === key(today) ? 'date' : undefined"
+          :class="{ outside: mode === 'month' && !key(day).startsWith(month) }" @click="selectDay(day)">
+          <small v-if="mode !== 'month'">{{ weekdays[(day.getDay() + 6) % 7] }}</small>
+          <b>{{ day.getDate() }}</b>
+          <span v-for="event in eventsOf(day).slice(0, 2)" :key="event.title" class="preview">{{ event.title }}</span>
+          <small v-if="eventsOf(day).length" class="amount">{{ eventsOf(day).length }} 项</small>
+        </button>
+      </div>
+    </div>
+    <p v-if="loading" class="note" role="status">正在读取订阅日程…</p>
+    <template v-else>
+      <section v-for="day in agenda" :id="'agenda-' + key(day)" :key="key(day)" class="agenda">
+        <h2>{{ key(day) }} · 星期{{ weekdays[(day.getDay() + 6) % 7] }}</h2>
+        <p v-if="!eventsOf(day).length" class="note">{{ loadError ? '当天暂无可显示的日程' : '当天没有订阅日程' }}</p>
+        <RouterLink v-for="(event, i) in eventsOf(day)" :key="i" class="event"
+          :to="{ name: 'media_detail', query: { id: event.id, type: event.type } }">
+          <q-img v-if="event.poster" :src="proxyDoubanImage(event.poster)" loading="lazy" alt="" class="poster" />
+          <q-icon v-else class="poster" name="movie" />
+          <div>{{ event.title }}<small>{{ event.type === 'MOV' ? '电影' : '剧集' }} {{ event.year }} <span v-if="Number(event.vote_average) > 0">★ {{ event.vote_average }}</span></small></div>
+          <q-icon name="chevron_right" />
+        </RouterLink>
+      </section>
+    </template>
   </div>
 </template>
 
 <style scoped>
-.rss-calendar { max-width: 1600px; margin: 0 auto; }
-.calendar-card { position: relative; overflow: hidden; }
-.calendar-heading { display: flex; align-items: center; gap: 12px; }
-.week-scroll { overflow-x: auto; }
-.week-grid { display: grid; grid-template-columns: repeat(7, minmax(130px, 1fr)); min-width: 840px; gap: 1px; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--border-subtle); }
-.week-col { min-height: 190px; background: var(--surface); }
-.col-header { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 4px 8px; border-bottom: 1px solid var(--border-subtle); }
-.col-header.is-today { background: color-mix(in srgb, var(--q-primary) 8%, transparent); }
-.col-header.is-today .col-day-name, .col-header.is-today .col-day-num { color: var(--q-primary); font-weight: 700; }
-.col-day-name { color: var(--text-secondary); font-size: 12px; }
-.col-day-num { color: var(--text-primary); font-size: 18px; line-height: 1.2; }
-.col-events { display: flex; min-height: 145px; flex-direction: column; gap: 5px; padding: 6px; }
-.col-event { display: flex; align-items: center; gap: 5px; padding: 4px; border-left: 3px solid var(--q-primary); border-radius: 5px; background: var(--surface-muted); }
-.col-event.movie { border-left-color: var(--q-positive); }
-.event-poster-sm, .schedule-poster { display: grid; flex: 0 0 auto; place-items: center; background-color: var(--surface-muted); background-position: center; background-size: cover; color: var(--text-secondary); }
-.event-poster-sm { width: 24px; height: 32px; border-radius: 3px; }
-.event-info { min-width: 0; }
-.event-title { overflow: hidden; color: var(--text-primary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.empty-day { padding-top: 36px; color: var(--text-tertiary); text-align: center; }
-.month-section { overflow-x: auto; }
-.month-weekdays, .month-grid { display: grid; grid-template-columns: repeat(7, minmax(90px, 1fr)); min-width: 630px; }
-.month-weekdays { color: var(--text-secondary); font-size: 12px; text-align: center; }
-.month-weekdays > div { padding: 8px 4px; }
-.month-grid { gap: 1px; border: 1px solid var(--border-subtle); background: var(--border-subtle); }
-.month-cell { min-height: 108px; padding: 6px; background: var(--surface); }
-.month-cell.outside { background: var(--surface-muted); }
-.month-cell.today .day-num { display: inline-grid; width: 24px; height: 24px; place-items: center; border-radius: 50%; background: var(--q-primary); color: #fff; }
-.day-num { color: var(--text-secondary); font-size: 12px; text-align: right; }
-.event-list { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
-.event-item { overflow: hidden; padding: 3px 5px; border-left: 2px solid var(--q-primary); border-radius: 3px; background: var(--surface-muted); color: var(--text-primary); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.event-item.movie { border-left-color: var(--q-positive); }
-.schedule-section { padding-bottom: 16px; }
-.schedule-view { height: min(70vh, 760px); min-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
-.schedule-view :deep(.q-virtual-scroll__content) { display: block; }
-.schedule-row { box-sizing: border-box; padding-bottom: 4px; }
-.schedule-date-header { display: flex; align-items: baseline; gap: 8px; margin-top: 12px; padding: 6px 4px; border-bottom: 1px solid var(--border-subtle); color: var(--text-primary); font-weight: 650; }
-.schedule-date-header:first-child { margin-top: 0; }
-.schedule-date-weekday { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
-.schedule-date-header.is-today { color: var(--q-primary); background: var(--primary-soft); }
-.schedule-empty-day { padding: 10px; color: var(--text-secondary); font-size: 12px; }
-.schedule-item { display: flex; align-items: center; gap: 12px; padding: 10px; border-left: 4px solid var(--q-primary); border-radius: 8px; background: var(--surface-muted); }
-.schedule-item.movie { border-left-color: var(--q-positive); }
-.schedule-poster { width: 44px; height: 62px; border-radius: 5px; }
-.schedule-info { min-width: 0; }
-.schedule-title { overflow: hidden; color: var(--text-primary); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.schedule-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; color: var(--text-secondary); font-size: 12px; }
-.vote { color: var(--q-warning); }
-.empty-state { display: grid; justify-items: center; gap: 8px; padding: 64px 16px; color: var(--text-secondary); }
-@media (max-width: 599px) { .calendar-heading { align-items: flex-start; flex-wrap: wrap; } .calendar-heading > .q-space { display: none; } .calendar-heading > .row { width: 100%; } .week-scroll { overflow-x: visible; } .week-grid { grid-template-columns: 1fr; min-width: 0; gap: 8px; border: 0; background: transparent; } .week-col { min-height: 0; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 10px; } .col-header { flex-direction: row; justify-content: space-between; padding-inline: 12px; } .col-events { min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .col-event { min-width: 0; } .event-title { white-space: normal; overflow-wrap: anywhere; } .schedule-view { height: min(70vh, 640px); min-height: 280px; } .schedule-item { min-width: 0; padding: 9px 8px; } .schedule-title { white-space: normal; overflow-wrap: anywhere; } }
+.calendar { container-type: inline-size; color: var(--text-primary); }
+.panel, .event { border: 1px solid var(--border-subtle); background: var(--surface); }
+.panel { border-radius: 12px; overflow: hidden; }
+header, .event { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+.note, small, .outside { color: var(--text-secondary); font-size: .8125rem; }
+.note { padding: 0 16px 12px; }
+.month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.month > span { text-align: center; padding: 8px 0; background: var(--surface-muted); }
+.strip { position: relative; display: flex; overflow-x: auto; scrollbar-width: thin; }
+button:not(.q-btn) { display: flex; flex-direction: column; gap: 3px; align-items: center; border: 0; border-top: 1px solid var(--border-subtle); background: transparent; cursor: pointer; color: inherit; font: inherit; padding: 8px 4px; outline-offset: -3px; }
+.month button { min-height: 88px; }
+.month button.outside { color: var(--text-secondary); background: var(--surface-muted); }
+.strip button { flex: 1 0 52px; min-height: 84px; }
+button[aria-pressed=true]:not(.q-btn) { background: var(--primary-soft); box-shadow: inset 0 0 0 2px var(--q-primary); }
+button[aria-current=date] b { color: var(--q-primary); text-decoration: underline; }
+.preview { width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .8125rem; }
+.strip .preview { display: none; }
+.month .amount { font-size: .6875rem; }
+.agenda { scroll-margin-top: calc(var(--app-header-height) + 12px); }
+h2 { margin: 20px 0 8px; font-size: 1rem; font-weight: 600; line-height: 1.5; }
+.event { text-decoration: none; color: inherit; gap: 14px; border-radius: 10px; margin-bottom: 6px; overflow-wrap: anywhere; }
+.event small { display: block; margin-top: 4px; }
+.event > .q-icon:last-child { margin-left: auto; }
+.poster { flex: 0 0 40px; height: 60px; border-radius: 5px; background: var(--surface-muted); }
+@container (max-width: 40rem) {
+  .month .preview { display: none; }
+  .month button { min-height: 56px; }
+  header { gap: 2px; padding-inline: 4px; }
+  header strong { font-size: .875rem; }
+  .calendar :deep(.q-btn) { min-height: 44px; }
+}
 </style>

@@ -86,51 +86,76 @@ const savePathOptions = computed(() => [
 
 const storageKey = computed(() => (props.type === 'MOV' ? 'RssSettingMOV' : 'RssSettingTV'))
 
-watch(
-  () => props.modelValue,
-  async (open) => {
-    if (!open) return
-    resetForm()
-    await loadOptions()
-    if (props.rssid) {
-      await loadEditDetail()
-    } else {
-      await loadSaved()
-      if (props.initialName) form.name = props.initialName
-      if (props.initialKeyword) form.keyword = props.initialKeyword
-      if (props.initialYear) form.year = props.initialYear
-      if (props.initialSeason) form.season = props.initialSeason
-      if (props.initialTotalEp) form.total_ep = props.initialTotalEp
-      if (props.initialCurrentEp) form.current_ep = props.initialCurrentEp
-    }
-  }
-)
+const advanced = ref(false)
+const loadError = ref('')
+const summary = computed(() => [
+  form.name || '待填写标题',
+  form.fuzzy_match ? '模糊匹配' : props.type === 'TV' ? (form.season ? '第 ' + Number(form.season) + ' 季' : '待选择季') : '电影',
+  form.over_edition ? '洗版' : '',
+  ruleOptions.value.find(rule => String(rule.value) === String(form.filter_rule || ''))?.label || form.filter_rule,
+  form.filter_restype, form.filter_pix, form.filter_team,
+  downloadSettingOptions.value.find(option => String(option.value) === String(form.download_setting || ''))?.label || form.download_setting,
+  form.save_path || '自动选择目录',
+  form.fuzzy_match ? '' : searchSitesSelected.value.length && searchSitesSelected.value.length !== searchSites.value.length
+    ? searchSitesSelected.value.length + ' 个索引器' : '全部索引器'
+].filter(Boolean).join(' · '))
 
-async function loadEditDetail() {
-  if (!props.rssid) return
+let generation = 0
+watch(() => props.modelValue, open => {
+  if (open) void initialize()
+  else generation++
+})
+
+async function initialize() {
+  const token = ++generation
+  advanced.value = false
+  optionsLoading.value = true
+  loadError.value = ''
+  resetForm()
   try {
-    const res = await getRssDetail(props.rssid, props.type)
-    if (res.code !== 0 || !res.detail) return
-    const d = res.detail
-    form.name = d.name || ''
-    form.year = d.year || ''
-    form.keyword = d.keyword || ''
-    form.season = (d.season || '').replace(/^S/, '')
-    form.fuzzy_match = !!d.fuzzy_match
-    form.over_edition = !!d.over_edition
-    form.total_ep = String(d.total_ep ?? '')
-    form.current_ep = String(d.current_ep ?? '')
-    form.filter_restype = d.filter_restype || ''
-    form.filter_pix = d.filter_pix || ''
-    form.filter_team = d.filter_team || ''
-    form.filter_rule = d.filter_rule || ''
-    form.download_setting = d.download_setting ?? ''
-    if (form.download_setting) await fetchSavePaths(form.download_setting)
-    form.save_path = d.save_path || ''
-    searchSitesSelected.value = d.search_sites?.length ? d.search_sites : searchSites.value.map((s) => s.name)
-  } catch {
-    /* ignore */
+    await loadOptions(token)
+    if (token !== generation) return
+    if (props.rssid) await loadEditDetail(token)
+    else {
+      await loadSaved(token)
+      if (token !== generation) return
+      form.name = props.initialName || ''
+      form.keyword = props.initialKeyword || ''
+      form.year = props.initialYear || ''
+      form.season = props.initialSeason || ''
+      form.total_ep = props.initialTotalEp || ''
+      form.current_ep = props.initialCurrentEp || ''
+    }
+  } catch (error) {
+    if (token === generation) loadError.value = error instanceof Error ? error.message : '订阅设置读取失败'
+  } finally {
+    if (token === generation) optionsLoading.value = false
   }
+}
+
+async function loadEditDetail(token: number) {
+  if (!props.rssid) return
+  const res = await getRssDetail(props.rssid, props.type)
+  if (token !== generation) return
+  if (res.code !== 0 || !res.detail) throw new Error('无法读取订阅详情，请刷新后重试')
+  const d = res.detail
+  form.name = d.name || ''
+  form.year = d.year || ''
+  form.keyword = d.keyword || ''
+  form.season = (d.season || '').replace(/^S/, '')
+  form.fuzzy_match = !!d.fuzzy_match
+  form.over_edition = !!d.over_edition
+  form.total_ep = String(d.total_ep ?? '')
+  form.current_ep = String(d.current_ep ?? '')
+  form.filter_restype = d.filter_restype || ''
+  form.filter_pix = d.filter_pix || ''
+  form.filter_team = d.filter_team || ''
+  form.filter_rule = d.filter_rule || ''
+  form.download_setting = d.download_setting ?? ''
+  if (form.download_setting) await fetchSavePaths(form.download_setting)
+  if (token !== generation) return
+  form.save_path = d.save_path || ''
+  searchSitesSelected.value = d.search_sites?.length ? d.search_sites : searchSites.value.map((s) => s.name)
 }
 
 function resetForm() {
@@ -152,36 +177,31 @@ function resetForm() {
   savePaths.value = []
 }
 
-async function loadOptions() {
-  optionsLoading.value = true
-  try {
-    const [idxRes, dsRes, ruleRes] = await Promise.all([
-      getIndexers(),
-      getDownloadSettings(),
-      (await import('@/api/request')).doAction<{
-        code: number
-        ruleGroups?: Array<{ id: number | string; name: string }>
-        initRules?: Array<{ id: number | string; name: string }>
-      }>('get_filterrules', {})
-    ])
-    if (idxRes.code === 0) searchSites.value = idxRes.indexers || []
-    if (dsRes.code === 0) downloadSettings.value = dsRes.data || []
-    if (ruleRes.code === 0) {
-      // 内置规则位于 initRules，编辑已有订阅时也需要将它们作为选项加载，
-      // 否则 Quasar 会回退为显示规则 ID。
-      ruleGroups.value = [...(ruleRes.initRules || []), ...(ruleRes.ruleGroups || [])]
-    }
-  } catch {
-    /* ignore */
-  } finally {
-    optionsLoading.value = false
-  }
+async function loadOptions(token: number) {
+  const [idxRes, dsRes, ruleRes] = await Promise.all([
+    getIndexers(),
+    getDownloadSettings(),
+    (await import('@/api/request')).doAction<{
+      code: number
+      ruleGroups?: Array<{ id: number | string; name: string }>
+      initRules?: Array<{ id: number | string; name: string }>
+    }>('get_filterrules', {})
+  ])
+  if (token !== generation) return
+  if (idxRes.code !== 0 || dsRes.code !== 0 || ruleRes.code !== 0) throw new Error('索引器、下载设置或规则读取失败')
+  searchSites.value = idxRes.indexers || []
+  downloadSettings.value = dsRes.data || []
+  // 同时显示内置与自定义规则。
+  ruleGroups.value = [...(ruleRes.initRules || []), ...(ruleRes.ruleGroups || [])]
 }
 
-async function loadSaved() {
+async function loadSaved(token: number) {
   try {
     const raw = localStorage.getItem(storageKey.value)
-    if (!raw) return
+    if (!raw) {
+      searchSitesSelected.value = searchSites.value.map(site => site.name)
+      return
+    }
     const saved = JSON.parse(raw) as Partial<typeof form> & { search_sites?: string[] }
     form.filter_restype = saved.filter_restype ?? ''
     form.filter_pix = saved.filter_pix ?? ''
@@ -189,6 +209,7 @@ async function loadSaved() {
     form.filter_rule = saved.filter_rule ?? ''
     form.download_setting = saved.download_setting ?? ''
     if (form.download_setting) await fetchSavePaths(form.download_setting)
+    if (token !== generation) return
     form.save_path = saved.save_path ?? ''
     searchSitesSelected.value = saved.search_sites?.length ? saved.search_sites : searchSites.value.map((s) => s.name)
   } catch {
@@ -196,16 +217,19 @@ async function loadSaved() {
   }
 }
 
+let pathRequest = 0
 async function fetchSavePaths(sid: string | number) {
+  const request = ++pathRequest
+  const token = generation
   if (!sid) {
     savePaths.value = []
     return
   }
   try {
     const res = await getDownloadDirs(sid)
-    if (res.code === 0) savePaths.value = res.paths || []
+    if (token === generation && request === pathRequest) savePaths.value = res.code === 0 ? res.paths || [] : []
   } catch {
-    savePaths.value = []
+    if (token === generation && request === pathRequest) savePaths.value = []
   }
 }
 
@@ -234,7 +258,8 @@ function toggleSearchSite(name: string) {
 }
 
 async function submit(keepOpen = false) {
-  if (!form.name) {
+  if (submitting.value || optionsLoading.value || loadError.value) return
+  if (!form.name.trim()) {
     emit('error', '请输入标题')
     return
   }
@@ -255,23 +280,38 @@ async function submit(keepOpen = false) {
     return
   }
 
-  const allSearch = searchSitesSelected.value.length === searchSites.value.length
+  if (props.type === 'TV' && !form.fuzzy_match && Number(form.total_ep) > 0 && Number(form.current_ep) > Number(form.total_ep)) {
+    emit('error', '开始订阅集数不能大于总集数')
+    return
+  }
+  if (!form.fuzzy_match && searchSites.value.length && !searchSitesSelected.value.length) {
+    advanced.value = true
+    emit('error', '请选择至少一个索引器，或全选以使用全部索引器')
+    return
+  }
+  const allSearch = searchSites.value.every(site => searchSitesSelected.value.includes(site.name))
 
   const search_sites = form.fuzzy_match ? [] : allSearch ? [] : searchSitesSelected.value
 
-  // 保存本次订阅设置
-  localStorage.setItem(
-    storageKey.value,
-    JSON.stringify({
-      filter_restype: form.filter_restype,
-      filter_pix: form.filter_pix,
-      filter_team: form.filter_team,
-      filter_rule: form.filter_rule,
-      save_path: form.save_path,
-      download_setting: form.download_setting,
-      search_sites: allSearch ? [] : searchSitesSelected.value
-    })
-  )
+  // 仅在提交成功后保存偏好，浏览器禁用存储时仍可正常提交。
+  function rememberSettings() {
+    try {
+      localStorage.setItem(
+        storageKey.value,
+        JSON.stringify({
+          filter_restype: form.filter_restype,
+          filter_pix: form.filter_pix,
+          filter_team: form.filter_team,
+          filter_rule: form.filter_rule,
+          save_path: form.save_path,
+          download_setting: form.download_setting,
+          search_sites: allSearch ? [] : searchSitesSelected.value
+        })
+      )
+    } catch {
+      // 浏览器未开放本地存储
+    }
+  }
 
   const params: AddRssMediaParams = {
     type: props.type,
@@ -299,9 +339,11 @@ async function submit(keepOpen = false) {
   try {
     const res = await addRssMedia(params)
     if (res.code === 0) {
+      rememberSettings()
       emit('success')
       if (keepOpen) {
         resetForm()
+        await loadSaved(generation)
       } else {
         visible.value = false
       }
@@ -317,10 +359,10 @@ async function submit(keepOpen = false) {
 </script>
 
 <template>
-  <q-dialog v-model="visible" :maximized="$q.screen.lt.sm" :full-width="!$q.screen.lt.sm" persistent>
+  <q-dialog v-model="visible" :maximized="$q.screen.lt.sm" persistent>
     <q-card class="rss-media-dialog">
       <q-card-section class="dialog-header row items-center no-wrap">
-        <div class="text-h6 text-weight-medium">{{ props.rssid ? '编辑订阅' : '新增订阅' }}</div>
+        <div class="text-h6 text-weight-medium">{{ props.rssid ? '编辑' : '新增' }}{{ type === 'TV' ? '剧集' : '电影' }}订阅</div>
         <q-space />
         <q-btn flat round dense icon="close" aria-label="关闭" :disable="submitting" @click="visible = false" />
       </q-card-section>
@@ -328,10 +370,14 @@ async function submit(keepOpen = false) {
 
       <q-form class="rss-form" @submit.prevent="submit(false)">
         <q-card-section class="dialog-body">
+          <q-banner v-if="loadError" rounded inline-actions role="alert">
+            {{ loadError }}<template #action><q-btn flat color="primary" label="重试" @click="initialize" /></template>
+          </q-banner>
           <q-inner-loading :showing="optionsLoading">
             <q-spinner-dots color="primary" size="40px" />
           </q-inner-loading>
 
+          <div v-if="!loadError" :inert="optionsLoading || submitting">
           <section class="form-section">
             <div class="section-head"><span class="section-title">基本信息</span><span class="section-line" /></div>
             <div class="form-grid row-basic">
@@ -363,6 +409,7 @@ async function submit(keepOpen = false) {
             </div>
           </section>
 
+          <q-expansion-item v-model="advanced" icon="tune" label="高级设置" caption="过滤规则、下载设置、保存路径和索引器" class="advanced">
           <section class="form-section">
             <div class="section-head"><span class="section-title">过滤与下载</span><span class="section-line" /></div>
             <div class="form-grid row-filter">
@@ -397,13 +444,16 @@ async function submit(keepOpen = false) {
             </div>
           </section>
           <q-banner v-else rounded dense class="fuzzy-banner"><template #avatar><q-icon name="tune" color="primary" /></template>已启用模糊匹配，将跳过索引器选择并按标题、年份和种子名称匹配。</q-banner>
+          </q-expansion-item>
+          <div v-if="!optionsLoading && !loadError" class="summary">{{ summary }}</div>
+          </div>
         </q-card-section>
 
         <q-separator />
         <q-card-actions class="dialog-actions" align="right">
           <q-btn flat label="取消" :disable="submitting" @click="visible = false" />
-          <q-btn v-if="!props.rssid && !lockSeason" flat color="primary" label="添加并继续" :loading="submitting" @click="submit(true)" />
-          <q-btn color="primary" unelevated :label="props.rssid ? '确定' : '添加订阅'" :loading="submitting" type="submit" />
+          <q-btn v-if="!props.rssid && !lockSeason" flat color="primary" label="添加并继续" :loading="submitting" :disable="optionsLoading || !!loadError" @click="submit(true)" />
+          <q-btn color="primary" unelevated :label="props.rssid ? '确定' : '添加订阅'" :loading="submitting" :disable="optionsLoading || !!loadError" type="submit" />
         </q-card-actions>
       </q-form>
     </q-card>
@@ -411,7 +461,10 @@ async function submit(keepOpen = false) {
 </template>
 
 <style scoped>
-.rss-media-dialog { display: flex; width: min(800px, calc(100vw - 32px)); height: min(90vh, 840px); max-width: none; flex-direction: column; border-radius: 16px; overflow: hidden; background: var(--surface); color: var(--text-primary); }
+.rss-media-dialog { display: flex; width: min(800px, calc(100vw - 32px)); max-height: 90dvh; max-width: none; flex-direction: column; border-radius: 16px; overflow: hidden; background: var(--surface); color: var(--text-primary); }
+.advanced { border-block: 1px solid var(--border-subtle); }
+.advanced .form-section { margin-top: 16px; }
+.summary { padding-block: 14px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .dialog-header { min-height: 64px; padding: 16px 24px; }
 .dialog-body { position: relative; min-height: 0; flex: 1; overflow-y: auto; padding: 20px 24px 8px; }
 .rss-form { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
@@ -441,6 +494,9 @@ async function submit(keepOpen = false) {
 .fuzzy-banner { border: 1px solid color-mix(in srgb, var(--q-primary), transparent 70%); background: var(--primary-soft); color: var(--text-primary); }
 .dialog-actions { gap: 8px; padding: 14px 24px 18px; background: var(--surface); }
 @media (max-width: 936px) { .rss-media-dialog { width: min(94vw, 760px); } .row-basic { grid-template-columns: repeat(2, minmax(0, 1fr)); } .row-basic > :last-child { grid-column: 1 / -1; } .row-tv, .row-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); } .row-tv > :last-child, .row-filter > :last-child { grid-column: 1 / -1; } }
-@media (max-width: 599px) { .rss-media-dialog { width: 100%; height: 100dvh; min-height: 100dvh; border-radius: 0; } .dialog-header { min-height: 56px; padding: 12px 16px; } .dialog-body { max-height: none; padding: 16px; } .form-grid, .option-cards, .row-basic, .row-tv, .row-filter, .row-dl { grid-template-columns: 1fr !important; } .form-grid > * { grid-column: 1 / -1 !important; } .section-head { gap: 8px; } .section-actions { margin-left: auto; } .sites-box { max-height: 240px; } .site-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .site-button { min-height: 44px; } .dialog-actions { position: sticky; bottom: 0; padding: 10px 16px calc(10px + var(--safe-bottom)); } .dialog-actions :deep(.q-btn) { min-height: 44px; } }
+@media (max-width: 599px) { .rss-media-dialog { width: 100%; height: 100dvh; min-height: 100dvh; border-radius: 0; } .advanced { border-block: 1px solid var(--border-subtle); }
+.advanced .form-section { margin-top: 16px; }
+.summary { padding-block: 14px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.dialog-header { min-height: 56px; padding: 12px 16px; } .dialog-body { max-height: none; padding: 16px; } .form-grid, .option-cards, .row-basic, .row-tv, .row-filter, .row-dl { grid-template-columns: 1fr !important; } .form-grid > * { grid-column: 1 / -1 !important; } .section-head { gap: 8px; } .section-actions { margin-left: auto; } .sites-box { max-height: 240px; } .site-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .site-button { min-height: 44px; } .dialog-actions { position: sticky; bottom: 0; padding: 10px 16px calc(10px + var(--safe-bottom)); } .dialog-actions :deep(.q-btn) { min-height: 44px; } }
 @media (max-height: 820px) and (min-width: 600px) { .dialog-body { max-height: 68vh; padding-top: 14px; } .form-section { margin-bottom: 16px; } .sites-box { max-height: 132px; } }
 </style>

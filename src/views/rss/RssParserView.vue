@@ -31,7 +31,12 @@ const columns: QTableColumn<RssParser>[] = [
   { name: 'params', label: '附加参数', field: 'params', align: 'left' },
   { name: 'actions', label: '操作', field: 'id', align: 'right' }
 ]
-const countLabel = computed(() => `共 ${list.value.length} 条记录`)
+const keyword = ref('')
+const filtered = computed(() => {
+  const query = (keyword.value || '').trim().toLowerCase()
+  return list.value.filter(row => (row.name + ' ' + row.type).toLowerCase().includes(query))
+})
+const countLabel = computed(() => `共 ${filtered.value.length} 条记录`)
 
 onMounted(load)
 
@@ -134,13 +139,13 @@ async function onDelete(row: RssParser) {
     </q-banner>
 
     <q-card flat bordered class="parser-card">
-      <q-card-section class="row items-center q-py-sm"><div class="text-caption text-secondary">{{ countLabel }}</div><q-space /><q-spinner-dots v-if="loading" color="primary" size="20px" /></q-card-section>
+      <q-card-section class="row items-center q-py-sm"><q-input v-model="keyword" dense outlined clearable label="搜索名称或格式" class="q-mr-md" /><div class="text-caption">{{ countLabel }}</div><q-space /><q-spinner-dots v-if="loading" color="primary" size="20px" /></q-card-section>
       <q-separator />
 
       <q-table
-        v-if="!$q.screen.lt.sm"
+        v-if="$q.screen.gt.sm"
         flat
-        :rows="list"
+        :rows="filtered"
         :columns="columns"
         row-key="id"
         :loading="loading"
@@ -154,7 +159,7 @@ async function onDelete(row: RssParser) {
       </q-table>
 
       <div v-else class="mobile-parser-list">
-        <q-card v-for="row in list" :key="row.id" flat bordered class="parser-item">
+        <q-card v-for="row in filtered" :key="row.id" flat bordered class="parser-item">
           <q-card-section>
             <div class="row items-center"><div class="text-subtitle1 text-weight-medium ellipsis">{{ row.name }}</div><q-space /><q-badge outline color="primary" :label="row.type || 'XML'" /></div>
             <div class="text-caption text-secondary q-mt-sm">附加参数</div>
@@ -163,7 +168,7 @@ async function onDelete(row: RssParser) {
           <q-separator />
           <q-card-actions align="right"><q-btn flat color="primary" icon="edit" label="编辑" @click="openEdit(row)" /><q-btn flat color="negative" icon="delete" label="删除" @click="onDelete(row)" /></q-card-actions>
         </q-card>
-        <q-item v-if="!loading && !list.length"><q-item-section class="text-center text-secondary q-py-xl">没有解析器</q-item-section></q-item>
+        <q-item v-if="!loading && !filtered.length"><q-item-section class="text-center text-secondary q-py-xl">没有解析器</q-item-section></q-item>
       </div>
     </q-card>
 
