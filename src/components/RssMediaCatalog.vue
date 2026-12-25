@@ -209,7 +209,13 @@ article { display: grid; gap: 8px 18px; align-items: center; padding: 12px 18px;
 .actions { gap: 0; }
 .actions .q-btn { min-height: 44px; padding-inline: 10px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
-.grid article { padding: 10px; align-content: start; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.grid article { display: flex; flex-direction: column; align-items: stretch; padding: 10px; gap: 6px; }
+.grid .status { margin-block-start: auto; }
+@supports (grid-template-rows: subgrid) {
+  .grid article { display: grid; grid-row: span 5; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; }
+  .grid .status { grid-row: 4; align-self: start; margin-block-start: 0; }
+  .grid .actions { grid-row: 5; }
+}
 .grid .actions { justify-content: space-between; }
 @container (max-width: 52rem) {
   .list article { grid-template-columns: 66px minmax(0, 1fr) auto; gap: 4px 10px; padding: 12px; }
