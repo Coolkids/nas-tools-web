@@ -235,10 +235,39 @@ function parentDir() {
   if (parent) void navigateDirectory(parent.path)
 }
 
-const visibleBreadcrumbs = computed(() => {
-  const items = breadcrumbs.value
-  return items.length > 3 ? [items[0], { name: '…', path: '' }, ...items.slice(-2)] : items
+const crumbList = ref<HTMLOListElement>()
+const collapsedCount = ref(0)
+const crumbItems = computed(() => {
+  const [root, ...rest] = breadcrumbs.value
+  return [root, { name: '…', path: '' }, ...rest]
 })
+
+function fitBreadcrumbs() {
+  const list = crumbList.value
+  if (!list) return
+  const widths = Array.from(list.children, item => item.getBoundingClientRect().width)
+  const available = list.getBoundingClientRect().width
+  const [root, more, ...rest] = widths
+  let width = root + rest.reduce((sum, value) => sum + value, 0)
+  let count = 0
+  if (width > available) {
+    width += more
+    while (width > available && count < rest.length - 1) width -= rest[count++]
+  }
+  collapsedCount.value = count
+}
+
+let crumbObserver: ResizeObserver | undefined
+onMounted(() => {
+  crumbObserver = new ResizeObserver(fitBreadcrumbs)
+  if (crumbList.value) crumbObserver.observe(crumbList.value)
+  document.fonts.addEventListener('loadingdone', fitBreadcrumbs)
+})
+onBeforeUnmount(() => {
+  crumbObserver?.disconnect()
+  document.fonts.removeEventListener('loadingdone', fitBreadcrumbs)
+})
+watch(crumbItems, fitBreadcrumbs, { flush: 'post' })
 
 function openPath() {
   pathVisible.value = true
@@ -865,8 +894,9 @@ async function deleteSelectedHardlinks() {
     <section class="path-card" aria-label="当前目录">
       <q-btn flat round icon="arrow_upward" aria-label="上一级" :disable="currentDir === '/'" @click="parentDir" />
       <nav class="path-crumbs" aria-label="目录层级">
-        <ol>
-          <li v-for="(crumb, index) in visibleBreadcrumbs" :key="crumb.path">
+        <ol ref="crumbList">
+          <li v-for="(crumb, index) in crumbItems" :key="crumb.path"
+            :class="{ 'crumb-hidden': index === 1 ? !collapsedCount : index > 1 && index <= collapsedCount + 1 }">
             <q-icon v-if="index" name="chevron_right" aria-hidden="true" />
             <q-btn v-if="crumb.path === ''" flat dense label="…" aria-label="查看中间目录" @click="openPath" />
             <span v-else-if="crumb.path === currentDir" aria-current="location">{{ crumb.name }}</span>
@@ -1191,6 +1221,9 @@ async function deleteSelectedHardlinks() {
 .path-crumbs { flex: 1; min-inline-size: 0; }
 .path-crumbs ol, .path-levels { display: flex; align-items: center; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
 .path-crumbs li { display: flex; align-items: center; gap: 0.25rem; min-inline-size: 0; max-inline-size: 100%; }
+.path-crumbs ol { position: relative; overflow: clip; overflow-clip-margin: 4px; }
+.path-crumbs li.crumb-hidden { position: absolute; inset: 0 auto auto 0; visibility: hidden; }
+.path-crumbs li:not(:last-child) { inline-size: max-content; max-inline-size: none; }
 .path-crumbs span, .path-levels span { padding: 0.5rem; font-weight: 600; overflow-wrap: anywhere; }
 .path-crumbs :deep(.q-btn), .path-levels :deep(.q-btn) { max-inline-size: 100%; overflow-wrap: anywhere; }
 .path-levels { gap: 0.25rem; }
@@ -1322,8 +1355,6 @@ async function deleteSelectedHardlinks() {
   .form-row > * { width: 100%; }
   .hardlink-actions { align-items: flex-start; }
   .hardlink-dialog, .tmdb-dialog { width: 100%; max-width: none; min-height: 100dvh; }
-  .path-crumbs li:not(:last-child) { display: none; }
-  .path-crumbs li:last-child > .q-icon { display: none; }
 }
 @media (max-width: 599px) {
   .name-result-dialog { width: 100%; min-height: 100dvh; border-radius: 0; }
