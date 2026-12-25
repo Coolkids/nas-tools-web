@@ -4,6 +4,7 @@ export interface TransferTask {
   task_id: string
   source: string
   return_dir: string
+  focus_path?: string
   state: 'queued' | 'running' | 'succeeded' | 'partial' | 'failed' | 'interrupted'
   progress: number | null
   message: string | null

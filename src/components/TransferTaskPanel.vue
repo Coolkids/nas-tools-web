@@ -43,7 +43,7 @@ async function collapse() {
 
 async function returnToSource(task: TransferTask) {
   expanded.value = false
-  await router.push({ path: '/mediafile', state: { transferDir: task.return_dir, transferSource: task.source } })
+  await router.push({ path: '/mediafile', state: { transferDir: task.return_dir, transferSource: task.focus_path || task.source } })
   window.dispatchEvent(new CustomEvent('transfer-source', { detail: task }))
 }
 </script>

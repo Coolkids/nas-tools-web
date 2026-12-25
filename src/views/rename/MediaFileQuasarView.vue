@@ -103,8 +103,8 @@ function refreshTransferredDirectory(event: Event) {
 }
 
 function locateTransferSource(event: Event) {
-  const task = (event as CustomEvent<{ return_dir: string; source: string }>).detail
-  void focusTransferSource(task.return_dir, task.source)
+  const task = (event as CustomEvent<{ return_dir: string; source: string; focus_path?: string }>).detail
+  void focusTransferSource(task.return_dir, task.focus_path || task.source)
 }
 
 async function focusTransferSource(directory: string, source: string) {
