@@ -74,7 +74,7 @@ async function handleLogout() {
     <div class="toolbar-title">{{ pageTitle }}</div>
 
     <div class="app-header-search">
-      <AppSearchbar />
+      <AppSearchbar v-if="route.name !== 'search'" />
     </div>
 
     <q-space />

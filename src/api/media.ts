@@ -9,6 +9,7 @@ export interface SearchParams {
 }
 
 export interface SearchResult {
+  status?: string
   code: number
   msg?: string
 }
