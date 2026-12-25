@@ -4,15 +4,13 @@ import { Notify } from 'quasar'
 import { useRouter } from 'vue-router'
 import { transferStreamUrl, type TransferTask } from '@/api/transferTasks'
 
-defineProps<{ showPanel: boolean }>()
-
 const router = useRouter()
 const tasks = ref<TransferTask[]>([])
 const expanded = ref(false)
 const disconnected = ref(false)
 const trigger = ref<HTMLButtonElement>()
 const hidden = ref(new Set<string>())
-const visible = computed(() => tasks.value.filter(task => !hidden.value.has(task.task_id)))
+const visible = computed(() => tasks.value.filter(task => tracked.value.has(task.task_id) && !hidden.value.has(task.task_id)))
 const isActive = (task: TransferTask) => task.state === 'queued' || task.state === 'running'
 const needsAttention = (task: TransferTask) => !isActive(task) && task.state !== 'succeeded'
 const active = computed(() => visible.value.filter(isActive).length)
@@ -50,7 +48,18 @@ const labels = {
   failed: '失败', interrupted: '已中断'
 }
 let connection: EventSource | undefined
-let receivedSnapshot = false
+const tracked = ref(new Set<string>())
+const pending = ref(new Set<string>())
+const busy = computed(() => pending.value.size > 0 || active.value > 0)
+
+function track(taskId: string) {
+  tracked.value.add(taskId)
+  const task = tasks.value.find(item => item.task_id === taskId)
+  if (!task) pending.value.add(taskId)
+  else finishTask(task)
+}
+
+defineExpose({ track, busy })
 const notified = new Set<string>()
 
 function remind(task: TransferTask) {
@@ -68,6 +77,15 @@ function remind(task: TransferTask) {
   })
 }
 
+function finishTask(task: TransferTask) {
+  if (isActive(task) || notified.has(task.task_id)) return
+  notified.add(task.task_id)
+  remind(task)
+  if (task.state === 'succeeded' || task.state === 'partial') {
+    window.dispatchEvent(new CustomEvent('transfer-finished', { detail: task }))
+  }
+}
+
 onMounted(() => {
   connection = new EventSource(transferStreamUrl, { withCredentials: true })
   connection.onopen = () => { disconnected.value = false }
@@ -76,15 +94,10 @@ onMounted(() => {
     const snapshot = JSON.parse(event.data) as TransferTask[]
     tasks.value = snapshot
     snapshot.forEach(task => {
-      if (isActive(task) || notified.has(task.task_id)) return
-      notified.add(task.task_id)
-      if (!receivedSnapshot) return
-      remind(task)
-      if (task.state === 'succeeded' || task.state === 'partial') {
-        window.dispatchEvent(new CustomEvent('transfer-finished', { detail: task }))
-      }
+      pending.value.delete(task.task_id)
+      if (isActive(task)) tracked.value.add(task.task_id)
+      if (tracked.value.has(task.task_id)) finishTask(task)
     })
-    receivedSnapshot = true
   })
 })
 onUnmounted(() => connection?.close())
@@ -109,7 +122,7 @@ async function returnToSource(task: TransferTask) {
 </script>
 
 <template>
-  <aside v-if="showPanel && visible.length" class="transfer-panel" aria-label="整理任务" @keydown.esc.stop="collapse">
+  <aside v-if="visible.length" class="transfer-panel" aria-label="整理任务" @keydown.esc.stop="collapse">
     <button ref="trigger" type="button" class="transfer-toggle" :aria-expanded="expanded"
       aria-controls="transfer-task-list" @click="expanded = !expanded">
       <span class="transfer-heading">

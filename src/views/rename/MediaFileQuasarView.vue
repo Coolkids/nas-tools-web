@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import TransferTaskPanel from '@/components/TransferTaskPanel.vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { doAction } from '@/api'
 import PageHeader from '@/components/PageHeader.vue'
 import NameTestResult from '@/components/NameTestResult.vue'
@@ -506,6 +507,26 @@ const transferEpFormat = ref('')
 const transferEpDetails = ref('')
 const transferEpOffset = ref('')
 const transferLoading = ref(false)
+const taskPanel = ref<InstanceType<typeof TransferTaskPanel>>()
+const transferBusy = computed(() => transferLoading.value || taskPanel.value?.busy)
+
+onBeforeRouteLeave(() => {
+  if (!transferBusy.value) return
+  modal.warning('整理任务尚未结束，请等待任务完成后再离开文件管理')
+  return false
+})
+
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  event.preventDefault()
+  event.returnValue = true
+}
+
+watch(transferBusy, (busy, _, onCleanup) => {
+  if (!busy) return
+  window.addEventListener('beforeunload', warnBeforeUnload)
+  onCleanup(() => window.removeEventListener('beforeunload', warnBeforeUnload))
+}, { flush: 'sync' })
+
 const transferError = ref('')
 const tmdbEditing = ref(false)
 const tmdbLookupStatus = ref<'idle' | 'loading' | 'missing' | 'failed'>('idle')
@@ -649,7 +670,8 @@ async function doTransfer() {
   }
   transferLoading.value = true
   try {
-    await createTransferTask(params, transferRequestId)
+    const taskId = await createTransferTask(params, transferRequestId)
+    taskPanel.value?.track(taskId)
     transferRequestId = ''
     transferVisible.value = false
     modal.success('整理任务已受理')
@@ -837,6 +859,7 @@ async function deleteSelectedHardlinks() {
 
 <template>
   <div class="mediafile page-shell">
+    <Teleport to="body"><TransferTaskPanel ref="taskPanel" /></Teleport>
     <PageHeader title="文件管理" />
 
     <section class="path-card" aria-label="当前目录">
