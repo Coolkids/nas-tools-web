@@ -73,6 +73,18 @@ const defaultTransferMode = ref('copy')
 onMounted(async () => {
   window.addEventListener('transfer-source', locateTransferSource)
   window.addEventListener('transfer-finished', refreshTransferredDirectory)
+  let dirs: DownloadDirItem[] | undefined
+  try {
+    const res = await getConfig()
+    if (res.code === 0) {
+      const config = res.config as Record<string, unknown>
+      const mode = (config?.pt as Record<string, unknown> | undefined)?.rmt_mode
+      if (typeof mode === 'string' && transferModes.some(option => option.value === mode)) defaultTransferMode.value = mode
+      dirs = config?.downloaddir as DownloadDirItem[] | undefined
+    }
+  } catch {
+    // 配置不可用时保留默认转移方式
+  }
   const state = window.history.state
   if (state?.transferDir) {
     await focusTransferSource(state.transferDir, state.transferSource, false)
@@ -87,20 +99,9 @@ onMounted(async () => {
     load(queryPath)
     return
   }
-  try {
-    const res = await getConfig()
-    if (res.code === 0) {
-      const config = res.config as Record<string, unknown>
-      const mode = (config?.pt as Record<string, unknown>)?.['rmt_mode'] as string | undefined
-      if (mode) defaultTransferMode.value = mode
-      const dirs = config?.downloaddir as DownloadDirItem[] | undefined
-      if (dirs && dirs.length > 0 && dirs[0].save_path) {
-        load(getParentDir(dirs[0].save_path))
-        return
-      }
-    }
-  } catch {
-    // 忽略配置读取错误，使用根目录
+  if (dirs?.[0]?.save_path) {
+    load(getParentDir(dirs[0].save_path))
+    return
   }
   load(currentDir.value)
 })
@@ -1198,9 +1199,12 @@ async function deleteSelectedHardlinks() {
 .browser-heading h2, .dialog-heading { font-size: 1.125rem; line-height: 1.4; margin: 0; }
 .directory-list { list-style: none; margin: 0; padding: 0; max-block-size: 14rem; overflow: auto; }
 .directory-link {
-  display: flex; align-items: center; gap: 0.625rem; min-block-size: 44px; inline-size: 100%;
-  padding: 0.25rem 0.375rem; border: 0; background: transparent; text-align: start;
+  display: flex; align-items: center; gap: 0.375rem; min-block-size: 32px; inline-size: 100%;
+  padding: 0.125rem 0.375rem; border: 0; background: transparent; text-align: start;
   font: inherit; color: var(--text-primary); cursor: pointer;
+}
+@media (pointer: coarse) {
+  .directory-link { min-block-size: 44px; }
 }
 .directory-link span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .directory-up { margin-inline-start: auto; min-block-size: 44px; }
