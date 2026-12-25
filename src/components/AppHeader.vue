@@ -30,14 +30,16 @@ onMounted(async () => {
   } catch {
     // 版本信息不应阻塞应用外壳
   }
-  const preference = window.localStorage.getItem('nastool-theme')
-  if (preference === 'dark' || preference === 'light') $q.dark.set(preference === 'dark')
 })
 
 function toggleTheme() {
-  const next = !isDark.value
-  $q.dark.set(next)
-  window.localStorage.setItem('nastool-theme', next ? 'dark' : 'light')
+  const next = $q.dark.mode === 'auto' ? 'light' : isDark.value ? 'auto' : 'dark'
+  $q.dark.set(next === 'auto' ? 'auto' : next === 'dark')
+  try {
+    window.localStorage.setItem('nastool-theme', next)
+  } catch {
+    // 浏览器禁用本地存储时，本次选择仍然生效。
+  }
 }
 
 async function handleLogout() {
@@ -77,7 +79,7 @@ async function handleLogout() {
 
     <q-space />
 
-    <q-btn flat round :icon="isDark ? 'light_mode' : 'dark_mode'" :aria-label="isDark ? '切换浅色主题' : '切换深色主题'" @click="toggleTheme" />
+    <q-btn flat round :icon="isDark ? 'light_mode' : 'dark_mode'" :aria-label="$q.dark.mode === 'auto' ? '切换浅色主题' : isDark ? '跟随系统主题' : '切换深色主题'" @click="toggleTheme" />
     <q-btn flat round icon="notifications_none" aria-label="消息中心" @click="messageCenterVisible = true" />
     <q-btn flat round class="toolbar-logs-btn" icon="terminal" aria-label="实时日志" @click="realTimeLogsVisible = true" />
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar, type QTableProps } from 'quasar'
+import { getDownloading, type DownloadTask } from '@/api/download'
 import PageHeader from '@/components/PageHeader.vue'
 import { useModalStore } from '@/stores/modal'
 import {
@@ -21,6 +22,20 @@ const loading = ref(false)
 const loadInFlight = ref(false)
 const loadError = ref('')
 const mediaSyncStarting = ref(false)
+const downloads = ref<DownloadTask[]>([])
+const downloadState = ref<'loading' | 'ready' | 'failed'>('loading')
+
+async function loadDownloads() {
+  downloadState.value = 'loading'
+  try {
+    const response = await getDownloading()
+    if (response.code !== 0) throw new Error('下载列表不可用')
+    downloads.value = response.result ?? []
+    downloadState.value = 'ready'
+  } catch {
+    downloadState.value = 'failed'
+  }
+}
 
 const mediaCount = ref<MediaCountResult>({ code: -1 })
 const space = ref<LibrarySpaceResult>({ code: -1 })
@@ -193,7 +208,7 @@ async function syncMediaLibrary() {
   }
 }
 
-onMounted(() => { void load() })
+onMounted(() => { void load(); void loadDownloads() })
 </script>
 
 <template>
@@ -309,38 +324,30 @@ onMounted(() => { void load() })
       </q-card-section>
     </q-card>
 
-    <q-card v-if="$q.screen.lt.sm" flat bordered class="content-card quick-actions-card">
-      <q-card-section class="section-heading">
-        <div>
-          <div class="section-title">快捷入口</div>
-          <div class="section-description">常用功能快速访问</div>
-        </div>
-        <q-icon name="bolt" size="24px" color="primary" />
-      </q-card-section>
-      <q-card-section class="quick-actions-grid">
-        <q-item
-          v-for="action in quickActions"
-          :key="action.label"
-          v-ripple
-          clickable
-          :to="action.to"
-          class="quick-action-item"
-        >
-          <q-item-section avatar>
-            <q-avatar :color="action.color" text-color="white" size="38px">
-              <q-icon :name="action.icon" size="21px" />
-            </q-avatar>
-          </q-item-section>
-          <q-item-section>
-            <q-item-label>{{ action.label }}</q-item-label>
-            <q-item-label caption>{{ action.description }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-icon name="chevron_right" size="18px" color="grey-6" />
-          </q-item-section>
-        </q-item>
-      </q-card-section>
-    </q-card>
+    <section class="overview-downloads" aria-labelledby="overview-download-title">
+      <div class="row items-center justify-between">
+        <h2 id="overview-download-title" class="section-title">正在下载</h2>
+        <RouterLink to="/downloading">查看全部</RouterLink>
+      </div>
+      <p v-if="downloadState === 'loading'">正在读取任务…</p>
+      <p v-else-if="downloadState === 'failed'">
+        暂时无法读取下载任务 <q-btn flat label="重试" @click="loadDownloads" />
+      </p>
+      <p v-else-if="!downloads.length">当前没有下载任务</p>
+      <ul v-else class="overview-task-list">
+        <li v-for="task in downloads.slice(0, $q.screen.lt.sm ? 1 : 3)" :key="task.id">
+          <span>{{ task.title || task.name }}</span>
+          <span>{{ task.speed || task.state }}</span>
+        </li>
+      </ul>
+    </section>
+
+    <nav class="quick-actions-grid" aria-label="快捷入口">
+      <RouterLink v-for="action in quickActions" :key="action.label" :to="action.to" class="overview-shortcut">
+        <q-icon :name="action.icon" aria-hidden="true" />
+        {{ action.label }}
+      </RouterLink>
+    </nav>
 
     <div class="history-section">
       <q-card flat bordered class="content-card history-card">
@@ -424,4 +431,8 @@ onMounted(() => { void load() })
 .history-event-date { display: block; margin-top: 2px; color: var(--text-secondary); font-size: 12px; line-height: 1.2; }
 @media (max-width: 1023px) { .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 599px) { .metric-grid { gap: 10px; } .metric-card { min-height: 96px; } .metric-card .q-card__section { padding: 14px 12px; } .metric-value { font-size: 22px; } .storage-summary { gap: 8px 16px; margin-top: 18px; } .history-section { margin-top: 10px; } .content-card .q-card__section { padding: 16px; } .quick-actions-grid { padding: 0 16px 16px; } .quick-action-item { padding-inline: 6px; } .metric-chart-legend { display: none; } .history-table :deep(td) { padding-inline: 12px; } .history-table :deep(tbody tr) { height: 64px; } }
+.overview-downloads { padding-block: 0.75rem; border-block: 1px solid var(--border-subtle); }
+.overview-task-list { padding: 0; list-style: none; }
+.overview-task-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; padding-block: 0.5rem; overflow-wrap: anywhere; }
+.overview-shortcut { display: inline-flex; align-items: center; gap: 0.5rem; min-block-size: 44px; }
 </style>

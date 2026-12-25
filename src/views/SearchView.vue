@@ -416,7 +416,7 @@ onBeforeUnmount(() => {
             <div class="tmdb-title">{{ tmdbInfo.title }}<span v-if="tmdbInfo.year">（{{ tmdbInfo.year }}）</span></div>
             <div v-if="tmdbInfo.overview" class="tmdb-overview">{{ tmdbInfo.overview }}</div>
           </aside>
-          <section class="result-list-panel">
+          <section class="result-list-panel" aria-label="资源搜索结果">
             <q-banner v-if="selectedTask && selectedTask.status !== 'success' && selectedTask.status !== 'failed'" rounded class="result-status-banner q-mb-md">
               <template #avatar><q-icon name="hourglass_top" color="warning" /></template>
               搜索任务{{ statusMeta(selectedTask.status).label }}，完成后会自动更新结果。
@@ -523,7 +523,7 @@ onBeforeUnmount(() => {
                 </template>
               </q-table>
             </template>
-            <div v-else-if="!loadingResults" class="empty-state result-empty"><q-icon name="inventory_2" size="42px" color="grey-5" /><span>暂无搜索结果</span></div>
+            <div v-else-if="!loadingResults && selectedTask?.status === 'success'" class="empty-state result-empty"><q-icon name="inventory_2" size="42px" color="grey-5" /><span>暂无搜索结果</span></div>
           </section>
         </q-card-section>
       </q-card>
@@ -571,8 +571,8 @@ onBeforeUnmount(() => {
 .task-copy { min-width: 0; }
 .task-time { margin-top: 5px; color: var(--text-secondary); font-size: 12px; }
 .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 180px; color: var(--text-secondary); font-size: 13px; }
-.result-dialog-card { width: min(1280px, calc(100vw - 32px)); max-width: none; max-height: 92vh; border-radius: 16px; }
-.result-dialog-body { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 20px; min-height: min(68vh, 720px); overflow: hidden; }
+.result-dialog-card { width: min(1280px, calc(100vw - 32px)); max-width: none; max-height: 92vh; max-height: 92dvh; border-radius: 16px; container-type: inline-size; }
+.result-dialog-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-height: min(68vh, 720px); overflow: hidden; }
 .result-media { min-width: 0; overflow: auto; }
 .tmdb-poster { display: block; width: 100%; border-radius: 10px; background: var(--surface-muted); }
 .tmdb-title { margin-top: 12px; color: var(--text-primary); font-size: 17px; font-weight: 650; }
@@ -580,7 +580,7 @@ onBeforeUnmount(() => {
 .tmdb-overview { margin-top: 8px; color: var(--text-secondary); font-size: 13px; line-height: 1.65; }
 .result-list-panel { position: relative; min-width: 0; min-height: 0; overflow: auto; }
 .result-status-banner { color: var(--text-primary); background: color-mix(in srgb, var(--q-warning) 12%, var(--surface)); }
-.filter-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
 .site-filter { width: 210px; }
 .name-filter { width: 240px; }
 .filter-count { margin-left: auto; color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
@@ -602,7 +602,14 @@ onBeforeUnmount(() => {
 .type-picker-card { width: min(440px, calc(100vw - 32px)); border-radius: 16px; }
 .advanced-card { width: min(760px, calc(100vw - 32px)); max-width: none; border-radius: 16px; }
 .advanced-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-@media (max-width: 1023px) { .result-dialog-body { grid-template-columns: 180px minmax(0, 1fr); } }
+@container (min-width: 52rem) {
+  .result-dialog-body:has(.result-media) { grid-template-columns: 13rem minmax(0, 1fr); }
+}
+@container (max-width: 51.99rem) {
+  .result-media { display: grid; grid-template-columns: 5.25rem minmax(0, 1fr); gap: 0.5rem 0.75rem; }
+  .tmdb-poster { grid-row: span 2; width: 5.25rem; }
+  .tmdb-title { margin-block-start: 0; }
+}
 @media (max-width: 599px) {
   .search-input { width: 100%; }
   .result-dialog-card { width: 100%; max-height: none; border-radius: 0; }

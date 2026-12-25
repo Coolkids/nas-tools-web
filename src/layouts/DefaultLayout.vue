@@ -68,8 +68,9 @@ function closeDrawer() {
       />
     </q-drawer>
 
+    <a href="#app-main" class="app-skip-link">跳至正文</a>
     <q-page-container class="app-page-container">
-      <q-page class="app-main">
+      <q-page id="app-main" tag="main" tabindex="-1" class="app-main">
         <RouterView v-slot="{ Component }">
           <component :is="Component" />
         </RouterView>

@@ -116,7 +116,7 @@ async function onStop(task: DownloadTask) {
 }
 
 async function onRemove(task: DownloadTask) {
-  const ok = await modal.confirm('确认删除该下载任务？删除后将同时删除文件。', '删除下载')
+  const ok = await modal.confirm('确认删除该下载任务？删除后将同时删除文件。', '删除任务及文件')
   if (!ok) return
   try {
     const response = await ptRemove(task.id)
@@ -124,7 +124,7 @@ async function onRemove(task: DownloadTask) {
       modal.error(response.retmsg || '删除失败')
       return
     }
-    modal.success('删除成功')
+    modal.success('已提交删除请求')
     await load({ silent: true })
   } catch (error) {
     modal.error(error instanceof Error ? error.message : '删除失败')
@@ -138,7 +138,7 @@ function openAddDialog(type: 'torrent' | 'magnet') {
   addDialogVisible.value = true
 }
 function onAddSuccess() {
-  modal.success('添加下载完成！')
+  modal.success('已提交下载请求')
   void load({ silent: true })
 }
 function onAddError(message: string) {
@@ -211,7 +211,7 @@ function onAddError(message: string) {
           <q-td :props="props">
             <q-btn v-if="isStopped(props.row)" flat round color="primary" icon="play_arrow" aria-label="开始" @click="onStart(props.row)" />
             <q-btn v-else flat round color="warning" icon="pause" aria-label="暂停" @click="onStop(props.row)" />
-            <q-btn flat round color="negative" icon="delete" aria-label="删除" @click="onRemove(props.row)" />
+            <q-btn flat round color="negative" icon="delete" aria-label="删除任务及文件" @click="onRemove(props.row)" />
           </q-td>
         </template>
       </q-table>
@@ -233,7 +233,7 @@ function onAddError(message: string) {
           <q-card-actions align="right" class="q-pt-none">
             <q-btn v-if="isStopped(task)" flat color="primary" icon="play_arrow" label="开始" @click="onStart(task)" />
             <q-btn v-else flat color="warning" icon="pause" label="暂停" @click="onStop(task)" />
-            <q-btn flat color="negative" icon="delete" label="删除" @click="onRemove(task)" />
+            <q-btn flat color="negative" icon="delete" label="删除任务及文件" @click="onRemove(task)" />
           </q-card-actions>
         </q-card>
       </div>
