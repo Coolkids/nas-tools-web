@@ -87,7 +87,7 @@ function closeDrawer() {
       </q-tabs>
     </q-footer>
 
-    <TransferTaskPanel v-if="route.name === 'mediafile'" />
+    <TransferTaskPanel :show-panel="route.name === 'mediafile'" />
     <GlobalOverlays />
   </q-layout>
 </template>
