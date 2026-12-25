@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import AppSidebar from '@/components/AppSidebar.vue'
 import AppHeader from '@/components/AppHeader.vue'
+import TransferTaskPanel from '@/components/TransferTaskPanel.vue'
 import GlobalOverlays from '@/components/GlobalOverlays.vue'
 import { mobileNavigation } from '@/navigation'
 
@@ -83,6 +84,7 @@ function closeDrawer() {
       </q-tabs>
     </q-footer>
 
+    <TransferTaskPanel />
     <GlobalOverlays />
   </q-layout>
 </template>

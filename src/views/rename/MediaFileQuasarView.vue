@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { doAction } from '@/api'
 import PageHeader from '@/components/PageHeader.vue'
 import NameTestResult from '@/components/NameTestResult.vue'
 import PosterPreview from '@/components/PosterPreview.vue'
 import { useModalStore } from '@/stores/modal'
-import { nameTest, refreshProcess, type NameTestData, type NameTestError } from '@/api/system'
+import { nameTest, type NameTestData, type NameTestError } from '@/api/system'
 import { getConfig } from '@/api/config'
 
 interface FileItem {
@@ -40,6 +40,8 @@ interface DownloadDirItem {
   label: string
 }
 
+import { createTransferTask } from '@/api/transferTasks'
+
 const modal = useModalStore()
 const route = useRoute()
 const loading = ref(false)
@@ -58,6 +60,13 @@ function getParentDir(p: string): string {
 const defaultTransferMode = ref('copy')
 
 onMounted(async () => {
+  window.addEventListener('transfer-source', locateTransferSource)
+  window.addEventListener('transfer-finished', refreshTransferredDirectory)
+  const state = window.history.state
+  if (state?.transferDir) {
+    await focusTransferSource(state.transferDir, state.transferSource)
+    return
+  }
   const queryPath = route.query.path as string
   if (queryPath) {
     load(queryPath)
@@ -80,6 +89,32 @@ onMounted(async () => {
   }
   load(currentDir.value)
 })
+
+onBeforeUnmount(() => {
+  window.removeEventListener('transfer-source', locateTransferSource)
+  window.removeEventListener('transfer-finished', refreshTransferredDirectory)
+})
+
+function refreshTransferredDirectory(event: Event) {
+  const task = (event as CustomEvent<{ source: string; return_dir: string }>).detail
+  if (!loading.value && [task.source, task.return_dir].includes(currentDir.value)) {
+    void load(currentDir.value, true)
+  }
+}
+
+function locateTransferSource(event: Event) {
+  const task = (event as CustomEvent<{ return_dir: string; source: string }>).detail
+  void focusTransferSource(task.return_dir, task.source)
+}
+
+async function focusTransferSource(directory: string, source: string) {
+  await load(directory)
+  await nextTick()
+  const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-file-path]'))
+  const row = rows.find(candidate => candidate.dataset.filePath === source && candidate.getClientRects().length)
+  row?.focus()
+  row?.scrollIntoView({ block: 'nearest' })
+}
 
 async function loadTreeChildren(parentPath: string): Promise<TreeData[]> {
   try {
@@ -122,24 +157,29 @@ function handleTreeSelect(path: string | null) {
   if (path) load(path, true)
 }
 
+let directoryRequestId = 0
+
 async function load(dir?: string, fromTree = false) {
   const target = dir || currentDir.value
+  const requestId = ++directoryRequestId
   loading.value = true
   try {
     const res = await doAction<SubPathResult>('get_sub_path', { dir: target, filter: 'ONLYDIR|MEDIAFILE|SUBFILE' })
+    if (requestId !== directoryRequestId) return
     if (res.code === 0) {
       files.value = res.data || []
       currentDir.value = target
       pathInput.value = target
       if (!fromTree) selectedTreePath.value = ''
-      treeNodes.value = await loadTreeChildren(target)
+      const children = await loadTreeChildren(target)
+      if (requestId === directoryRequestId) treeNodes.value = children
     } else {
       modal.error(res.msg || '获取文件列表失败')
     }
   } catch (e) {
-    modal.error(e instanceof Error ? e.message : '获取文件列表失败')
+    if (requestId === directoryRequestId) modal.error(e instanceof Error ? e.message : '获取文件列表失败')
   } finally {
-    loading.value = false
+    if (requestId === directoryRequestId) loading.value = false
   }
 }
 
@@ -343,42 +383,8 @@ function selectTransferType(value: string) {
   }
 }
 
-const progressVisible = ref(false)
-const progressValue = ref(0)
-const progressText = ref('请稍候...')
-const progressTitle = ref('')
-let progressTimer: ReturnType<typeof setTimeout> | null = null
-let pollStopped = false
-
-function startProgressPolling(type: string) {
-  stopProgressPolling()
-  pollStopped = false
-  async function poll() {
-    if (pollStopped) return
-    try {
-      const res = await refreshProcess(type)
-      if (res.code === 0 && Number.isFinite(res.value)) {
-        const value = Math.min(100, Math.max(0, res.value))
-        progressValue.value = Number(value.toFixed(2))
-        progressText.value = res.text
-      }
-    } catch {
-      // 忽略轮询错误
-    }
-    if (!pollStopped) progressTimer = setTimeout(poll, 200)
-  }
-  poll()
-}
-
-function stopProgressPolling() {
-  pollStopped = true
-  if (progressTimer) {
-    clearTimeout(progressTimer)
-    progressTimer = null
-  }
-}
-
-onBeforeUnmount(stopProgressPolling)
+let transferRequestId = ''
+let transferRequestParams = ''
 
 function resetTransfer(path: string) {
   transferPath.value = path
@@ -420,34 +426,22 @@ async function doTransfer() {
   if (transferEpFormat.value) params.episode_format = transferEpFormat.value
   if (transferEpDetails.value) params.episode_details = transferEpDetails.value
   if (transferEpOffset.value) params.episode_offset = transferEpOffset.value
-  transferVisible.value = false
-  progressTitle.value = '手动转移 ' + transferPath.value
-  progressValue.value = 0
-  progressText.value = '请稍候...'
-  progressVisible.value = true
-  startProgressPolling('filetransfer')
+  if (transferLoading.value) return
+  const payload = JSON.stringify(params)
+  if (!transferRequestId || transferRequestParams !== payload) {
+    transferRequestId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
+    transferRequestParams = payload
+  }
+  transferLoading.value = true
   try {
-    const res = await doAction<{ retcode: number; retmsg: string }>('rename_udf', params)
-    stopProgressPolling()
-    if (res.retcode === 0) {
-      progressValue.value = 100
-      progressText.value = '转移成功！'
-      setTimeout(() => {
-        progressVisible.value = false
-        modal.success('转移成功')
-        load()
-      }, 1000)
-    } else {
-      progressText.value = res.retmsg || '转移失败'
-      setTimeout(() => {
-        progressVisible.value = false
-        modal.error(res.retmsg || '转移失败')
-      }, 1000)
-    }
-  } catch (e) {
-    stopProgressPolling()
-    progressVisible.value = false
-    modal.error(e instanceof Error ? e.message : '转移失败')
+    await createTransferTask(params, transferRequestId)
+    transferRequestId = ''
+    transferVisible.value = false
+    modal.success('整理任务已受理')
+  } catch (error) {
+    modal.error(error instanceof Error ? error.message : '提交整理失败')
+  } finally {
+    transferLoading.value = false
   }
 }
 
@@ -659,7 +653,7 @@ async function deleteSelectedHardlinks() {
           <q-icon name="folder_open" size="48px" color="grey-5" />
           <div>目录为空</div>
         </q-card-section>
-        <div v-for="row in mobileItems" :key="row.path" class="mobile-item" :class="{ 'is-directory': isDir(row) }">
+        <div v-for="row in mobileItems" :key="row.path" :data-file-path="row.path" tabindex="-1" class="mobile-item" :class="{ 'is-directory': isDir(row) }">
           <button class="mobile-item-main" type="button" :title="row.path" @click="clickItem(row)">
             <q-icon :name="isDir(row) ? 'folder' : 'description'" :color="isDir(row) ? 'warning' : 'grey-7'" size="22px" />
             <span class="mobile-item-name">{{ row.name }}</span>
@@ -717,7 +711,7 @@ async function deleteSelectedHardlinks() {
           <q-icon name="folder_open" size="48px" color="grey-5" />
           <div>没有文件</div>
         </q-card-section>
-        <div v-for="row in fileItems" :key="row.path" class="file-card">
+        <div v-for="row in fileItems" :key="row.path" :data-file-path="row.path" tabindex="-1" class="file-card">
           <div class="file-top">
             <div class="file-info">
               <q-icon name="description" color="grey-7" size="22px" />
@@ -841,19 +835,6 @@ async function deleteSelectedHardlinks() {
       </q-card>
     </q-dialog>
 
-    <q-dialog v-model="progressVisible" persistent>
-      <q-card class="progress-card">
-        <q-card-section class="text-center">
-          <div class="text-subtitle1 text-weight-medium q-mb-md">{{ progressTitle }}</div>
-          <div class="progress-bar-wrap">
-            <q-linear-progress rounded size="24px" :value="progressValue / 100" color="primary" />
-            <span class="progress-percent">{{ progressValue.toFixed(1) }}%</span>
-          </div>
-          <div class="text-caption text-grey-7 q-mt-sm">{{ progressText }}</div>
-        </q-card-section>
-      </q-card>
-    </q-dialog>
-
     <q-dialog v-model="tmdbSearchVisible" persistent>
       <q-card class="dialog-card tmdb-dialog">
         <q-card-section class="dialog-title"><div class="text-h6">查询 TMDB ID</div><q-btn flat round dense icon="close" @click="cancelTmdbSearch" /></q-card-section>
@@ -949,9 +930,6 @@ async function deleteSelectedHardlinks() {
 .dialog-card { width: min(92vw, 560px); max-width: 100%; }
 .wide-dialog { width: min(92vw, 680px); }
 .small-dialog { width: min(92vw, 480px); }
-.progress-card { width: min(92vw, 420px); }
-.progress-bar-wrap { position: relative; }
-.progress-percent { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 13px; font-weight: 600; line-height: 1; pointer-events: none; text-shadow: 0 1px 2px rgb(0 0 0 / 70%); }
 .tmdb-dialog { width: min(92vw, 600px); }
 .hardlink-dialog { width: min(92vw, 760px); }
 .name-result-dialog { width: min(900px, calc(100vw - 32px)); max-width: none; border-radius: 16px; }
