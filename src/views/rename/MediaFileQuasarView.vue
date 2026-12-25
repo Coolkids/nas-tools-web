@@ -536,7 +536,8 @@ async function doTmdbSearch() {
   try {
     const res = await doAction<{ code: number; result: TmdbSearchItem[] }>('search_media_infos', {
       keyword: tmdbSearchKeyword.value,
-      searchtype: 'tmdb'
+      searchtype: 'tmdb',
+      type: transferType.value
     })
     tmdbSearchResults.value = res.code === 0 ? res.result || [] : []
   } catch {
