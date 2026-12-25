@@ -55,6 +55,11 @@ const pathInput = ref('/')
 const files = ref<FileItem[]>([])
 const treeNodes = ref<TreeData[]>([])
 const expandedTreePaths = ref(['/'])
+const selectedTreePath = ref('/')
+const desktopTreeBody = ref<HTMLElement | null>(null)
+const compactTreeBody = ref<HTMLElement | null>(null)
+const treeRequests = new Map<string, Promise<TreeData[]>>()
+let treeLocationId = 0
 const treeError = ref('')
 const pathVisible = ref(false)
 const treeVisible = ref(false)
@@ -108,6 +113,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  treeLocationId += 1
   window.removeEventListener('transfer-source', locateTransferSource)
   window.removeEventListener('transfer-finished', refreshTransferredDirectory)
 })
@@ -148,16 +154,24 @@ async function focusTransferSource(directory: string, source: string, recordHist
   }
 }
 
-async function loadTreeChildren(parentPath: string): Promise<TreeData[]> {
-  const res = await doAction<SubPathResult>('get_sub_path', { dir: parentPath, filter: 'ONLYDIR', strict_directory: true })
-  if (res.code !== 0) throw new Error(res.msg || res.message || '读取子目录失败')
-  return (res.data ?? []).map(dir => ({
-    id: dir.path,
-    label: dir.name,
-    path: dir.path,
-    isLeaf: false,
-    lazy: true
-  }))
+function loadTreeChildren(parentPath: string): Promise<TreeData[]> {
+  const existing = treeRequests.get(parentPath)
+  if (existing) return existing
+
+  const request = doAction<SubPathResult>('get_sub_path', {
+    dir: parentPath, filter: 'ONLYDIR', strict_directory: true
+  }).then(res => {
+    if (res.code !== 0) throw new Error(res.msg || res.message || '读取子目录失败')
+    return (res.data ?? []).map(dir => ({
+      id: dir.path,
+      label: dir.name || dir.path,
+      path: dir.path,
+      isLeaf: false,
+      lazy: true
+    }))
+  }).finally(() => treeRequests.delete(parentPath))
+  treeRequests.set(parentPath, request)
+  return request
 }
 
 async function loadRootTree() {
@@ -238,6 +252,55 @@ const breadcrumbs = computed(() => {
   }
   return crumbs
 })
+
+function comparableTreePath(path: string) {
+  const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '') || '/'
+  return /^[A-Za-z]:/.test(normalized) ? normalized.toLowerCase() : normalized
+}
+
+function scrollToCurrentTreeNode() {
+  for (const container of [desktopTreeBody.value, compactTreeBody.value]) {
+    const current = container?.querySelector<HTMLElement>('[data-current-directory]')
+    if (!container || !current || !container.clientHeight) continue
+    const row = current.getBoundingClientRect()
+    const panel = container.getBoundingClientRect()
+    if (row.top < panel.top || row.bottom > panel.bottom) {
+      container.scrollTop += row.top - panel.top - (container.clientHeight - row.height) / 2
+    }
+  }
+}
+
+async function locateCurrentTreeNode() {
+  const locationId = ++treeLocationId
+  let node = treeNodes.value[0]
+  if (!node) return
+  const ancestors = new Set<string>()
+  selectedTreePath.value = currentDir.value
+  try {
+    for (const crumb of breadcrumbs.value.slice(1)) {
+      if (!node.children || treeRequests.has(node.path)) {
+        const children = await loadTreeChildren(node.path)
+        if (locationId !== treeLocationId) return
+        if (!node.children?.length) node.children = children
+        node.lazy = false
+      }
+      const child = node.children.find(item => comparableTreePath(item.path) === comparableTreePath(crumb.path))
+      if (!child) return
+      ancestors.add(node.id)
+      node = child
+    }
+  } catch {
+    // 目录树定位失败时保留当前文件列表，展开节点仍可重试。
+    return
+  }
+  if (locationId !== treeLocationId) return
+  selectedTreePath.value = node.id
+  expandedTreePaths.value = [...new Set([...expandedTreePaths.value, ...ancestors])]
+  await nextTick()
+  if (locationId === treeLocationId) scrollToCurrentTreeNode()
+}
+
+watch([currentDir, treeNodes], () => { void locateCurrentTreeNode() })
 
 watch(() => route.query.folder, () => {
   if (route.name !== 'mediafile') return
@@ -800,13 +863,15 @@ async function deleteSelectedHardlinks() {
     <div class="file-browser">
       <section class="dir-panel" aria-labelledby="file-tree-title">
         <h2 id="file-tree-title" class="browser-heading">目录</h2>
-        <div class="tree-body">
+        <div ref="desktopTreeBody" class="tree-body">
           <p v-if="treeError" class="muted">{{ treeError }} <q-btn flat label="重试" @click="loadRootTree" /></p>
-          <q-tree v-else v-model:expanded="expandedTreePaths" :selected="currentDir" :nodes="treeNodes"
-            node-key="id" no-connectors selected-color="primary"
+          <q-tree v-else v-model:expanded="expandedTreePaths" :selected="selectedTreePath" :nodes="treeNodes"
+            node-key="id" no-connectors no-transition selected-color="primary"
             @update:selected="handleTreeSelect" @lazy-load="treeLazyLoad">
             <template #default-header="prop">
-              <div class="tree-node"><q-icon name="folder" aria-hidden="true" /><span>{{ prop.node.label }}</span></div>
+              <div class="tree-node" :data-current-directory="prop.node.id === selectedTreePath ? '' : undefined">
+                <q-icon name="folder" aria-hidden="true" /><span>{{ prop.node.label }}</span>
+              </div>
             </template>
           </q-tree>
         </div>
@@ -862,23 +927,25 @@ async function deleteSelectedHardlinks() {
       </section>
     </div>
 
-    <q-dialog v-model="treeVisible">
+    <q-dialog v-model="treeVisible" @show="scrollToCurrentTreeNode">
       <q-card class="dialog-card">
         <q-card-section class="dialog-title">
           <h2 class="dialog-heading">目录树</h2>
           <q-btn flat round icon="close" aria-label="关闭目录树" v-close-popup />
         </q-card-section>
-        <q-card-section class="tree-body">
+        <div ref="compactTreeBody" class="tree-body">
           <p v-if="treeError" class="muted">{{ treeError }} <q-btn flat label="重试" @click="loadRootTree" /></p>
-          <q-tree v-else v-model:expanded="expandedTreePaths" :selected="currentDir" :nodes="treeNodes"
-            node-key="id" no-connectors selected-color="primary"
+          <q-tree v-else v-model:expanded="expandedTreePaths" :selected="selectedTreePath" :nodes="treeNodes"
+            node-key="id" no-connectors no-transition selected-color="primary"
             @update:selected="async path => { if (path && await navigateDirectory(path)) treeVisible = false }"
             @lazy-load="treeLazyLoad">
             <template #default-header="prop">
-              <div class="tree-node"><q-icon name="folder" aria-hidden="true" /><span>{{ prop.node.label }}</span></div>
+              <div class="tree-node" :data-current-directory="prop.node.id === selectedTreePath ? '' : undefined">
+                <q-icon name="folder" aria-hidden="true" /><span>{{ prop.node.label }}</span>
+              </div>
             </template>
           </q-tree>
-        </q-card-section>
+        </div>
       </q-card>
     </q-dialog>
 
