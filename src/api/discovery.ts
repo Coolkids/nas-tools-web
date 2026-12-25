@@ -71,6 +71,7 @@ export interface PersonItem {
 }
 
 export interface MediaDetail {
+  seasons?: Array<{ number: number; episodes?: number; rssid?: number | string }>
   tmdbid: string | number
   douban_id?: string
   background?: string

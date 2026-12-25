@@ -11,6 +11,7 @@ const props = defineProps<{
   initialName?: string
   initialYear?: string
   initialKeyword?: string
+  lockSeason?: boolean
   initialSeason?: string
   initialTotalEp?: string
   initialCurrentEp?: string
@@ -65,7 +66,11 @@ const submitting = ref(false)
 
 const restypeOptions = [{ label: '全部', value: '' }, ...RESTYPE_OPTIONS.map((value) => ({ label: value, value }))]
 const pixOptions = [{ label: '全部', value: '' }, ...PIX_OPTIONS.map((value) => ({ label: value, value }))]
-const seasonOptions = SEASON_OPTIONS
+const seasonOptions = computed(() => {
+  const season = props.initialSeason
+  if (!season || SEASON_OPTIONS.some(item => item.value === season)) return SEASON_OPTIONS
+  return [...SEASON_OPTIONS, { value: season, label: '第' + Number(season) + '季' }]
+})
 const ruleOptions = computed(() => [
   { label: '默认规则', value: '' },
   ...ruleGroups.value.map((rule) => ({ label: rule.name, value: rule.id }))
@@ -335,9 +340,12 @@ async function submit(keepOpen = false) {
               <q-input v-model="form.keyword" outlined dense label="自定义搜索词" placeholder="留空使用 TMDB 数据" :disable="submitting" />
             </div>
             <div v-if="type === 'TV'" class="form-grid row-tv q-mt-md">
-              <q-select v-model="form.season" outlined dense emit-value map-options clearable label="季 *" :options="seasonOptions" :disable="submitting" />
+              <q-select v-model="form.season" outlined dense emit-value map-options clearable label="季 *" :options="seasonOptions" :disable="submitting" :readonly="lockSeason" />
               <q-input v-model="form.total_ep" outlined dense label="总集数" placeholder="可留空，使用 TMDB 信息"><template #append><HelpTip text="可留空应用 TMDB 剧集信息" /></template></q-input>
               <q-input v-model="form.current_ep" outlined dense label="开始订阅集数" placeholder="从第几集开始" inputmode="numeric" :disable="submitting" />
+            </div>
+            <div v-if="type === 'TV' && form.season && !form.fuzzy_match" class="q-mt-sm text-caption" role="status">
+              第 {{ Number(form.season) }} 季 · 从第 {{ form.current_ep || 1 }} 集开始 · {{ form.total_ep ? '共 ' + form.total_ep + ' 集' : '集数按 TMDB 信息确定' }}
             </div>
           </section>
 
@@ -394,7 +402,7 @@ async function submit(keepOpen = false) {
         <q-separator />
         <q-card-actions class="dialog-actions" align="right">
           <q-btn flat label="取消" :disable="submitting" @click="visible = false" />
-          <q-btn v-if="!props.rssid" flat color="primary" label="添加并继续" :loading="submitting" @click="submit(true)" />
+          <q-btn v-if="!props.rssid && !lockSeason" flat color="primary" label="添加并继续" :loading="submitting" @click="submit(true)" />
           <q-btn color="primary" unelevated :label="props.rssid ? '确定' : '添加订阅'" :loading="submitting" type="submit" />
         </q-card-actions>
       </q-form>

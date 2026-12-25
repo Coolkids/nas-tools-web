@@ -5,11 +5,9 @@ import PageHeader from '@/components/PageHeader.vue'
 import MediaCard from '@/components/MediaCard.vue'
 import PersonCard from '@/components/PersonCard.vue'
 import AddRssMediaDialog from '@/components/AddRssMediaDialog.vue'
-import ExploreSearchBar from '@/components/ExploreSearchBar.vue'
+import { updateDiscoverySubscription } from '@/composables/useDiscovery'
 import ScrollToTop from '@/components/ScrollToTop.vue'
 import { mediaDetail, mediaRecommendations, mediaPerson, proxyDoubanImage, type MediaDetail, type RecommendItem, type PersonItem } from '@/api/discovery'
-import { search } from '@/api/media'
-import { removeRssMedia } from '@/api/rss'
 import { useModalStore } from '@/stores/modal'
 
 const route = useRoute()
@@ -27,14 +25,47 @@ const personError = ref('')
 const rssDialogVisible = ref(false)
 let generation = 0
 
-const mediaType = computed(() => (route.query.type as string) || 'movie')
-const backdropStyle = computed(() => media.value?.background ? { backgroundImage: `url(${media.value.background})` } : {})
+const mediaType = computed(() => ['TV', '电视剧', '动漫'].includes(String(route.query.type).toUpperCase()) ? 'TV' : 'MOV')
+const seasonNumber = ref<number>()
+const season = computed(() => media.value?.seasons?.find(item => item.number === seasonNumber.value))
+const subscription = computed(() => season.value ? season.value.rssid : media.value?.rssid)
+const imageFailed = ref(false)
 
-async function loadAll() {
+async function loadRelated(kind: 'people' | 'recommendations') {
+  const token = generation
+  if (!media.value) return
+  const id = media.value.tmdbid
+  const busy = kind === 'people' ? loadingPerson : loadingRec
+  const failure = kind === 'people' ? personError : recError
+  busy.value = true
+  failure.value = ''
+  try {
+    if (kind === 'people') {
+      const result = await mediaPerson(mediaType.value, id)
+      if (token !== generation) return
+      if (result.code !== 0) throw new Error()
+      persons.value = result.data || []
+    } else {
+      const result = await mediaRecommendations(mediaType.value, id)
+      if (token !== generation) return
+      if (result.code !== 0) throw new Error()
+      recommendations.value = result.data || []
+    }
+  } catch {
+    if (token === generation) failure.value = kind === 'people' ? '演员信息暂不可用' : '推荐内容暂不可用'
+  } finally {
+    if (token === generation) busy.value = false
+  }
+}
+
+async function loadAll(preferredSeason?: number) {
   const currentGeneration = ++generation
   const id = (route.query.id as string) || ''
   if (!id) { errMsg.value = '未指定媒体 ID'; return }
   loading.value = true
+  imageFailed.value = false
+  loadingPerson.value = false
+  loadingRec.value = false
   errMsg.value = ''
   recError.value = ''
   personError.value = ''
@@ -46,85 +77,64 @@ async function loadAll() {
     if (currentGeneration !== generation) return
     if (response.code !== 0 || !response.data) { errMsg.value = response.msg || '未查询到媒体信息'; return }
     media.value = response.data
-    loadingRec.value = true
-    loadingPerson.value = true
-    const [rec, people] = await Promise.allSettled([mediaRecommendations(mediaType.value, response.data.tmdbid), mediaPerson(mediaType.value, response.data.tmdbid)])
-    if (currentGeneration !== generation) return
-    if (rec.status === 'fulfilled' && rec.value.code === 0) recommendations.value = rec.value.data || []
-    else recError.value = '推荐内容暂不可用'
-    if (people.status === 'fulfilled' && people.value.code === 0) persons.value = people.value.data || []
-    else personError.value = '演职员信息暂不可用'
+    const seasons = response.data.seasons ?? []
+    seasonNumber.value = seasons.find(item => item.number === preferredSeason)?.number ?? seasons.find(item => item.rssid)?.number ?? seasons[0]?.number
+    if (response.data.actors) persons.value = response.data.actors
+    else void loadRelated('people')
+    void loadRelated('recommendations')
   } catch (error) {
     if (currentGeneration === generation) errMsg.value = error instanceof Error ? error.message : '加载失败'
   } finally {
-    if (currentGeneration === generation) {
-      loading.value = false
-      loadingRec.value = false
-      loadingPerson.value = false
-    }
+    if (currentGeneration === generation) loading.value = false
   }
-}
-
-async function onSearchResource() {
-  if (!media.value) return
-  modal.showLoading(`正在搜索 ${media.value.title} ...`)
-  try {
-    const response = await search({ tmdbid: media.value.tmdbid, search_word: media.value.title, media_type: mediaType.value })
-    if (response.code === 0) void router.push({ path: '/search', query: { q: media.value.title } })
-    else modal.error(response.msg || '搜索失败')
-  } catch (error) {
-    modal.error(error instanceof Error ? error.message : '搜索请求失败')
-  } finally {
-    modal.hideLoading()
-  }
-}
-
-async function onToggleFav() {
-  if (!media.value) return
-  if (media.value.fav === '1') {
-    const ok = await modal.confirm(`是否确定将 ${media.value.title} 从订阅中移除？`)
-    if (!ok) return
-    try {
-      const response = await removeRssMedia({ name: media.value.title, type: mediaType.value.toUpperCase() === 'TV' ? 'TV' : 'MOV', year: media.value.year, tmdbid: media.value.tmdbid })
-      if (response.code === 0) { media.value.fav = '0'; modal.success('已取消订阅') }
-      else modal.error(response.msg || '取消订阅失败')
-    } catch (error) {
-      modal.error(error instanceof Error ? error.message : '取消订阅失败')
-    }
-  } else rssDialogVisible.value = true
 }
 
 function onRssSuccess() {
-  if (media.value) media.value.fav = '1'
   rssDialogVisible.value = false
+  modal.success('订阅已保存')
+  updateDiscoverySubscription(String(route.query.id), mediaType.value, '1')
+  void loadAll(seasonNumber.value)
 }
 
 onMounted(loadAll)
-watch(() => [route.query.type, route.query.id], loadAll)
+watch(() => [route.query.type, route.query.id], () => void loadAll())
 onBeforeUnmount(() => { generation += 1 })
 </script>
 
 <template>
   <div class="detail-page">
-    <ExploreSearchBar />
     <PageHeader title="媒体详情">
-      <template #actions><q-btn flat icon="arrow_back" label="返回" @click="router.back" /></template>
+      <template #actions><q-btn flat icon="arrow_back" label="返回" @click="router.back()" /></template>
     </PageHeader>
 
-    <q-banner v-if="errMsg" rounded class="detail-alert" inline-actions><template #avatar><q-icon name="error_outline" color="negative" /></template>{{ errMsg }}<template #action><q-btn flat color="negative" label="重试" @click="loadAll" /></template></q-banner>
+    <q-banner v-if="errMsg" rounded class="detail-alert" inline-actions><template #avatar><q-icon name="error_outline" color="negative" /></template>{{ errMsg }}<template #action><q-btn flat color="negative" label="重试" @click="loadAll()" /></template></q-banner>
     <div v-else-if="loading && !media" class="loading-state"><q-spinner-orbit color="primary" size="42px" /><span>正在加载媒体信息…</span></div>
 
     <template v-else-if="media">
-      <section class="hero" :style="backdropStyle">
-        <div class="hero-mask" />
-        <div class="hero-content">
-          <q-img v-if="media.image" :src="media.image" :alt="media.title" ratio=".67" class="hero-poster" />
-          <div v-else class="hero-poster poster-placeholder"><q-icon name="movie" size="42px" /></div>
-          <div class="hero-info">
-            <q-badge v-if="media.fav === '2'" color="positive" label="已下载" class="q-mb-sm" />
-            <h1>{{ media.title }} <span v-if="media.year">（{{ media.year }}）</span></h1>
-            <div class="meta-row"><q-chip v-if="media.tmdbid" dense color="info" text-color="white" :label="`TMDB: ${media.tmdbid}`" /><q-chip v-if="media.vote && media.vote !== '0'" dense color="warning" text-color="white" :label="`评分 ${media.vote}`" /><span v-if="media.runtime">{{ media.runtime }}</span><span v-if="media.genres">{{ media.genres }}</span></div>
-            <div class="hero-actions"><q-btn color="primary" unelevated icon="search" label="搜索资源" @click="onSearchResource" /><q-btn :outline="media.fav !== '1'" :color="media.fav === '1' ? 'negative' : 'white'" :icon="media.fav === '1' ? 'star' : 'star_border'" :label="media.fav === '1' ? '删除订阅' : '添加订阅'" @click="onToggleFav" /></div>
+      <section class="hero">
+        <q-img v-if="media.image && !imageFailed" :src="proxyDoubanImage(media.image)" alt="" class="hero-poster" @error="imageFailed = true" />
+        <div v-else class="hero-poster poster-placeholder"><q-icon name="movie" size="42px" /></div>
+        <div class="hero-info">
+          <h2>{{ media.title }}</h2>
+          <div class="meta-row">
+            <span>{{ mediaType === 'TV' ? '剧集' : '电影' }}</span>
+            <span v-if="media.year">{{ media.year }}</span>
+            <strong v-if="Number(media.vote) > 0">★ {{ media.vote }}</strong>
+            <span v-if="media.fav === '2'">已下载</span>
+            <span v-if="media.runtime">{{ media.runtime }}</span>
+            <span v-if="media.genres">{{ media.genres }}</span>
+            <span>TMDB {{ media.tmdbid }}</span>
+          </div>
+        </div>
+        <div class="hero-controls">
+          <div v-if="season" class="season">
+            <q-select v-model="seasonNumber" outlined dense label="订阅季" emit-value map-options
+              :options="media.seasons?.map(s => ({ value: s.number, label: '第 ' + s.number + ' 季' + (s.rssid ? ' · 已订阅' : '') }))" />
+            <span>{{ season.episodes ? '第 1–' + season.episodes + ' 集' : '集数待定' }}</span>
+          </div>
+          <div class="hero-actions">
+            <q-btn color="primary" unelevated :icon="subscription ? 'edit' : 'bookmark_add'" :label="subscription ? '编辑订阅' : '添加订阅'" @click="rssDialogVisible = true" />
+            <q-btn outline color="primary" icon="search" label="搜索资源" :to="{ path: '/search', query: { q: media.title, tmdbid: String(media.tmdbid), media_type: mediaType } }" />
           </div>
         </div>
       </section>
@@ -134,11 +144,15 @@ onBeforeUnmount(() => { generation += 1 })
         <q-card v-if="media.fact?.length" flat bordered class="info-card"><q-card-section><h2 class="section-title">发布信息</h2><div class="fact-list"><div v-for="(fact, index) in media.fact" :key="index" class="fact-row"><span>{{ Object.keys(fact)[0] }}</span><strong>{{ Object.values(fact)[0] }}</strong></div></div></q-card-section></q-card>
       </div>
 
-      <section class="content-section"><div class="section-heading"><h2 class="section-title">演员阵容</h2><span v-if="persons.length" class="section-count">{{ persons.length }} 人</span></div><div v-if="loadingPerson" class="section-state"><q-spinner-dots color="primary" size="28px" /><span>加载中…</span></div><div v-else-if="personError" class="section-state"><q-icon name="error_outline" color="negative" size="28px" /><span>{{ personError }}</span></div><div v-else-if="!persons.length" class="section-state"><q-icon name="group" color="grey-5" size="32px" /><span>暂无演员信息</span></div><div v-else class="person-grid"><PersonCard v-for="person in persons" :key="person.id" :person-id="person.id" :image="person.image" :name="person.name" :role="person.role" /></div></section>
-      <section class="content-section"><div class="section-heading"><h2 class="section-title">推荐影片</h2><span v-if="recommendations.length" class="section-count">{{ recommendations.length }} 部</span></div><div v-if="loadingRec" class="section-state"><q-spinner-dots color="primary" size="28px" /><span>加载中…</span></div><div v-else-if="recError" class="section-state"><q-icon name="error_outline" color="negative" size="28px" /><span>{{ recError }}</span></div><div v-else-if="!recommendations.length" class="section-state"><q-icon name="movie_filter" color="grey-5" size="32px" /><span>暂无推荐</span></div><div v-else class="media-grid"><MediaCard v-for="(item, index) in recommendations" :key="`${item.id}-${index}`" :tmdb-id="item.id" :title="item.title" :image="proxyDoubanImage(item.image)" :fav="item.fav" :vote="item.vote" :year="item.year" :overview="item.overview" :date="item.date" :media-type="item.type" :res-type="item.media_type" show-sub="1" /></div></section>
+      <section class="content-section"><div class="section-heading"><h2 class="section-title">演员阵容</h2><span v-if="persons.length" class="section-count">{{ persons.length }} 人</span></div><div v-if="loadingPerson" class="section-state"><q-spinner-dots color="primary" size="28px" /><span>加载中…</span></div><div v-else-if="personError" class="section-state"><q-icon name="error_outline" color="negative" size="28px" /><span>{{ personError }}</span><q-btn flat label="重试" @click="loadRelated('people')" /></div><div v-else-if="!persons.length" class="section-state"><q-icon name="group" color="grey-5" size="32px" /><span>暂无演员信息</span></div><div v-else class="person-grid"><PersonCard v-for="person in persons" :key="person.credit_id || person.id" :person-id="person.id" :image="person.image" :name="person.name" :role="person.role" /></div></section>
+      <section class="content-section"><div class="section-heading"><h2 class="section-title">推荐影片</h2><span v-if="recommendations.length" class="section-count">{{ recommendations.length }} 部</span></div><div v-if="loadingRec" class="section-state"><q-spinner-dots color="primary" size="28px" /><span>加载中…</span></div><div v-else-if="recError" class="section-state"><q-icon name="error_outline" color="negative" size="28px" /><span>{{ recError }}</span><q-btn flat label="重试" @click="loadRelated('recommendations')" /></div><div v-else-if="!recommendations.length" class="section-state"><q-icon name="movie_filter" color="grey-5" size="32px" /><span>暂无推荐</span></div><div v-else class="media-grid"><MediaCard v-for="(item, index) in recommendations" :key="`${item.id}-${index}`" :tmdb-id="item.id" :title="item.title" :image="proxyDoubanImage(item.image)" :fav="item.fav" :vote="item.vote" :year="item.year" :overview="item.overview" :date="item.date" :media-type="item.type" :res-type="item.media_type" show-sub="1" @fav-change="item.fav = $event" /></div></section>
     </template>
 
-    <AddRssMediaDialog v-model="rssDialogVisible" :type="mediaType.toUpperCase() === 'TV' ? 'TV' : 'MOV'" :initial-name="media?.title" :initial-year="media?.year" :initial-keyword="media?.title" @success="onRssSuccess" />
+    <AddRssMediaDialog v-model="rssDialogVisible" :type="mediaType" :rssid="subscription || undefined"
+      :lock-season="!!season" :initial-season="season ? String(season.number).padStart(2, '0') : undefined"
+      :initial-total-ep="season?.episodes ? String(season.episodes) : undefined"
+      :initial-name="media?.title" :initial-year="media?.year" :initial-keyword="media?.title"
+      @success="onRssSuccess" @error="modal.error($event)" />
     <ScrollToTop />
   </div>
 </template>
@@ -147,17 +161,18 @@ onBeforeUnmount(() => { generation += 1 })
 .detail-page { max-width: 1600px; margin: 0 auto; }
 .detail-alert { color: var(--text-primary); background: color-mix(in srgb, var(--q-negative) 10%, var(--surface)); }
 .loading-state, .section-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 240px; color: var(--text-secondary); font-size: 13px; }
-.hero { position: relative; overflow: hidden; min-height: 360px; border-radius: 14px; background-color: var(--surface-muted); background-position: center; background-size: cover; }
-.hero-mask { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(7, 12, 22, .85), rgba(7, 12, 22, .5) 55%, rgba(7, 12, 22, .76)); }
-.hero-content { position: relative; display: flex; align-items: flex-end; gap: 24px; min-height: 360px; padding: 28px; }
-.hero-poster { flex: 0 0 160px; width: 160px; height: 240px; border-radius: 10px; background: rgba(255,255,255,.12); box-shadow: 0 8px 20px rgba(0,0,0,.35); }
-.poster-placeholder { display: grid; place-items: center; color: rgba(255,255,255,.65); }
-.hero-info { min-width: 0; color: #fff; }
-.hero-info h1 { margin: 0 0 10px; font-size: 28px; line-height: 1.3; }
-.hero-info h1 span { opacity: .78; font-size: 18px; font-weight: 400; }
-.meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 18px; color: rgba(255,255,255,.78); font-size: 13px; }
-.meta-row :deep(.q-chip) { margin: 0; }
-.hero-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.hero { display: grid; grid-template-columns: clamp(9rem, 16vw, 13rem) minmax(0, 1fr); gap: 16px 28px; color: var(--text-primary); }
+.hero-poster { grid-row: span 2; align-self: center; aspect-ratio: 2 / 3; border-radius: 12px; background: var(--surface-muted); }
+.poster-placeholder { display: grid; place-items: center; color: var(--text-secondary); }
+.hero-info { align-self: end; overflow-wrap: anywhere; }
+.hero-info h2 { margin: 0 0 12px; font-size: clamp(1.25rem, 3vw, 2rem); line-height: 1.3; font-weight: 600; }
+.meta-row, .hero-actions, .season { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.meta-row, .season { color: var(--text-secondary); font-size: .875rem; }
+.meta-row strong { color: var(--text-primary); }
+.season { margin-bottom: 16px; }
+.season .q-select { width: 12rem; }
+.hero-actions .q-btn { min-height: 44px; }
+.info-grid:not(:has(> :nth-child(2))) { grid-template-columns: 1fr; }
 .info-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: 16px; }
 .info-card { background: var(--surface); border-color: var(--border-subtle); }
 .section-title { margin: 0; padding-left: 10px; border-left: 3px solid var(--q-primary); color: var(--text-primary); font-size: 17px; font-weight: 650; }
@@ -175,5 +190,15 @@ onBeforeUnmount(() => { generation += 1 })
 .person-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
 .media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 16px; }
 @media (max-width: 1023px) { .info-grid { grid-template-columns: 1fr; } }
-@media (max-width: 599px) { .hero, .hero-content { min-height: 0; } .hero-content { flex-direction: column; align-items: center; padding: 24px 18px; text-align: center; } .hero-poster { flex-basis: 190px; width: 128px; height: 190px; } .hero-info h1 { font-size: 23px; } .meta-row, .hero-actions { justify-content: center; } .info-grid { gap: 10px; } .person-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .media-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
+@media (max-width: 599px) {
+  .hero { grid-template-columns: 28% minmax(0, 1fr); gap: 16px; }
+  .hero-poster { grid-row: auto; align-self: start; }
+  .hero-info { align-self: center; }
+  .hero-controls { grid-column: 1 / -1; }
+  .hero-actions .q-btn { flex: 1; padding-inline: 4px; }
+  .hero-actions { gap: 8px; }
+  .info-grid { gap: 10px; }
+  .person-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .media-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}
 </style>

@@ -12,7 +12,7 @@ let scroller: PageScrollTarget | null = null
 
 function updateScrollState() { scrolled.value = Boolean(scroller && getPageScrollTop(scroller) > 180) }
 function submit() {
-  const value = query.value.trim()
+  const value = (query.value || '').trim()
   void router.push(value ? { path: '/search', query: { q: value } } : { path: '/search' })
 }
 function revealConditions() { conditionsExpanded.value = true }

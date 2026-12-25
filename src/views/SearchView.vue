@@ -361,10 +361,15 @@ function readInitialSearch(): SearchParams | null {
   if (typeof route.query.filters === 'string') {
     try { filters = JSON.parse(route.query.filters) as Record<string, unknown> } catch { filters = undefined }
   }
-  return { search_word: query, filters, unident: route.query.unident === 'true' }
+  const { tmdbid, media_type } = route.query
+  return {
+    search_word: query, filters, unident: route.query.unident === 'true',
+    tmdbid: typeof tmdbid === 'string' ? tmdbid : undefined,
+    media_type: typeof media_type === 'string' ? media_type : undefined
+  }
 }
 
-watch(() => [route.query.q, route.query.filters, route.query.unident] as const, (values, old) => {
+watch(() => [route.query.q, route.query.filters, route.query.unident, route.query.tmdbid, route.query.media_type] as const, (values, old) => {
   if (values.every((v, i) => v === old[i])) return
   keyword.value = String(route.query.q || '')
   const params = readInitialSearch()

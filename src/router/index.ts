@@ -276,7 +276,8 @@ const routes: RouteRecordRaw[] = [
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
-  scrollBehavior(to, from) {
+  scrollBehavior(to, from, savedPosition) {
+    if (savedPosition && ['recommend', 'ranking', 'bangumi', 'douban_movie', 'douban_tv', 'tmdb_movie', 'tmdb_tv', 'discovery_person', 'downloaded'].includes(String(to.name))) return savedPosition
     if (to.name === 'search' && from.name === 'search' && to.hash !== from.hash) return false
     if (to.name === 'mediafile' && from.name === 'mediafile') return false
     return { top: 0 }

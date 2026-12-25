@@ -1,9 +1,8 @@
-import { ref, onMounted, onBeforeUnmount, watch, type Ref, type ComputedRef } from 'vue'
+import { ref, watch, type Ref } from 'vue'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { getRecommend, proxyDoubanImage, type RecommendItem } from '@/api/discovery'
-import { useModalStore } from '@/stores/modal'
 import { getPageScrollClientHeight, getPageScrollHeight, getPageScrollTarget, getPageScrollTop, type PageScrollTarget } from '@/utils/pageScroll'
 
-export const DISCOVERY_INITIAL_PAGES = 5
 export const DISCOVERY_MAX_PAGE = 20
 
 export interface TypeConfig {
@@ -23,137 +22,111 @@ export interface FilterField {
   options: Array<{ label: string; value: string }>
 }
 
-export function useDiscovery(
-  typeCfg: Ref<TypeConfig> | ComputedRef<TypeConfig>,
-  watchDeps?: any[]
-) {
-  const modal = useModalStore()
+// 仅在当前页面会话内保留最近浏览的列表，返回时无需逐页重放请求。
+interface Snapshot {
+  items: RecommendItem[]
+  page: number
+  noMore: boolean
+  filters: Record<string, string>
+}
+const recent = new Map<string, Snapshot>()
+
+export function updateDiscoverySubscription(id: string | number, type: string, fav: string) {
+  for (const snapshot of recent.values()) {
+    for (const item of snapshot.items) {
+      if (String(item.id) === String(id) && item.type === type) item.fav = fav
+    }
+  }
+}
+
+export function useDiscovery(typeCfg: Ref<TypeConfig>) {
+  const route = useRoute()
+  const position = window.history.state?.position ?? 0
   const items = ref<RecommendItem[]>([])
   const page = ref(1)
   const loading = ref(false)
   const noMore = ref(false)
   const loadError = ref('')
-  const initializing = ref(false)
   const filterParams = ref<Record<string, string>>({})
   let scrollTarget: PageScrollTarget | null = null
   let generation = 0
-  let activeLoad: Promise<void> | null = null
+
+  onBeforeRouteLeave(to => {
+    if (!items.value.length || !['media_detail', 'search'].includes(String(to.name))) return
+    recent.set(position + route.fullPath, {
+      items: items.value, page: page.value, noMore: noMore.value, filters: filterParams.value
+    })
+    if (recent.size > 6) recent.delete(Array.from(recent.keys())[0])
+  })
 
   async function loadPage() {
     if (loading.value || noMore.value) return
-    if (page.value > DISCOVERY_MAX_PAGE) {
-      noMore.value = true
-      return
-    }
-    const requestGeneration = generation
-    const requestedPage = page.value
+    const token = generation
+    const { type, subtype, week, tmdbid, personid, keyword, source } = typeCfg.value
     loading.value = true
-    const request = (async () => {
-      try {
-        const cfg = typeCfg.value
-        const params: Record<string, unknown> = { type: cfg.type, page: requestedPage }
-        if (cfg.subtype) params.subtype = cfg.subtype
-        if (cfg.week) params.week = cfg.week
-        if (cfg.tmdbid) params.tmdbid = cfg.tmdbid
-        if (cfg.personid) params.personid = cfg.personid
-        if (cfg.keyword) params.keyword = cfg.keyword
-        if (cfg.source) params.source = cfg.source
-        const fp = filterParams.value
-        if (Object.keys(fp).length) params.params = fp
-        const res = await getRecommend(params as any)
-        if (requestGeneration !== generation) return
-        if (res.code === 0) {
-          loadError.value = ''
-          const list = res.Items || []
-          if (list.length === 0) noMore.value = true
-          else {
-            items.value.push(...list)
-            page.value = requestedPage + 1
-            if (requestedPage >= DISCOVERY_MAX_PAGE) noMore.value = true
-          }
-        } else {
-          loadError.value = res.msg || '加载失败'
-          modal.error(loadError.value)
-        }
-      } catch (e) {
-        if (requestGeneration !== generation) return
-        loadError.value = e instanceof Error ? e.message : '加载失败'
-        modal.error(loadError.value)
-      }
-    })()
-    activeLoad = request
+    loadError.value = ''
     try {
-      await request
+      const response = await getRecommend({
+        type, subtype, week, tmdbid, personid, keyword, source, page: page.value, params: filterParams.value
+      })
+      if (token !== generation) return
+      if (response.code !== 0) throw new Error(response.msg || '暂时无法加载该来源')
+      const batch = response.Items || []
+      items.value.push(...batch)
+      noMore.value = !batch.length || page.value >= DISCOVERY_MAX_PAGE
+      page.value++
+    } catch (error) {
+      if (token === generation) loadError.value = error instanceof Error ? error.message : '加载失败'
     } finally {
-      if (activeLoad === request) activeLoad = null
-      loading.value = false
+      if (token === generation) loading.value = false
     }
   }
 
-  async function reset() {
-    const resetGeneration = ++generation
-    if (activeLoad) await activeLoad
-    if (resetGeneration !== generation) return
+  function reset() {
+    generation++
     items.value = []
     page.value = 1
+    loading.value = false
     noMore.value = false
-    loadError.value = ''
-    initializing.value = true
-    while (
-      resetGeneration === generation &&
-      !noMore.value &&
-      page.value <= DISCOVERY_INITIAL_PAGES
-    ) {
-      await loadPage()
-    }
-    if (resetGeneration === generation) initializing.value = false
+    return loadPage()
   }
 
   function setFilter(key: string, value: string) {
+    if ((filterParams.value[key] ?? '') === value) return
     filterParams.value = { ...filterParams.value, [key]: value }
-    reset()
-  }
-
-  function currentFilterLabel(fieldId: string, field: FilterField): string {
-    const v = filterParams.value[fieldId]
-    if (v === undefined || v === null) return field.name
-    const opt = field.options.find((o) => o.value === v)
-    return opt ? opt.label : v
-  }
-
-  function onFavChange(idx: number, fav: string) {
-    if (items.value[idx]) items.value[idx].fav = fav
+    void reset()
   }
 
   function onScroll() {
-    if (initializing.value || loading.value || noMore.value || loadError.value) return
-    const target = scrollTarget || getPageScrollTarget()
-    const scrollTop = getPageScrollTop(target)
-    const scrollHeight = getPageScrollHeight(target)
-    const clientHeight = getPageScrollClientHeight(target)
-    if (scrollHeight - clientHeight - scrollTop < 300) loadPage()
+    if (!scrollTarget || loading.value || noMore.value || loadError.value) return
+    const remaining = getPageScrollHeight(scrollTarget) - getPageScrollClientHeight(scrollTarget) - getPageScrollTop(scrollTarget)
+    if (remaining < 300) void loadPage()
   }
 
   function init() {
-    void reset()
+    const key = position + route.fullPath
+    const saved = recent.get(key)
+    if (saved) {
+      recent.delete(key)
+      items.value = saved.items
+      page.value = saved.page
+      noMore.value = saved.noMore
+      filterParams.value = saved.filters
+    } else void reset()
     scrollTarget = getPageScrollTarget()
     scrollTarget.addEventListener('scroll', onScroll, { passive: true })
   }
 
   function destroy() {
-    generation += 1
+    generation++
     scrollTarget?.removeEventListener('scroll', onScroll)
     scrollTarget = null
   }
 
-  if (watchDeps) {
-    watch(watchDeps, () => reset())
-  }
+  watch(typeCfg, () => {
+    filterParams.value = {}
+    void reset()
+  })
 
-  return {
-    items, page, loading, noMore, initializing, filterParams,
-    loadError,
-    loadPage, reset, setFilter, currentFilterLabel, onFavChange,
-    onScroll, init, destroy, proxyDoubanImage
-  }
+  return { items, loading, noMore, filterParams, loadError, loadPage, reset, setFilter, init, destroy, proxyDoubanImage }
 }
