@@ -71,11 +71,11 @@ const voteText = computed(() => formatVote(props.vote))
     <div class="caption">
       <span :title="metadata">{{ metadata }}</span>
       <template v-if="showSub === '1' && tmdbId && title && mediaType">
-        <q-btn flat round icon="search" :aria-label="'搜索资源 ' + title"
+        <q-btn flat round dense icon="search" :aria-label="'搜索资源 ' + title"
           :to="{ path: '/search', query: { q: title, tmdbid: String(tmdbId), media_type: mediaType } }">
           <q-tooltip>搜索资源</q-tooltip>
         </q-btn>
-        <q-btn flat round :icon="fav === '1' ? 'bookmark' : 'bookmark_border'" :color="fav === '1' ? 'primary' : undefined"
+        <q-btn flat round dense :icon="fav === '1' ? 'bookmark' : 'bookmark_border'" :color="fav === '1' ? 'primary' : undefined"
           :aria-label="(fav === '1' ? '查看订阅 ' : '添加订阅 ') + title" @click="subscribe">
           <q-tooltip>{{ fav === '1' ? '查看订阅' : mediaType === 'TV' ? '选择订阅季' : '添加订阅' }}</q-tooltip>
         </q-btn>
@@ -99,10 +99,20 @@ const voteText = computed(() => formatVote(props.vote))
 .preview { display: none; position: absolute; inset: auto 0 0; background: rgb(12 22 42 / 86%); color: white; font-size: .8125rem; padding: 10px; max-height: 55%; overflow: hidden; }
 @media (hover: hover) { .cover:hover .preview { display: block; } }
 .cover:focus-visible .preview { display: block; }
-strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; margin-top: 10px; font-size: .9375rem; line-height: 1.4; min-height: 2.8em; font-weight: 600; }
+strong, .caption > span {
+  display: block;
+  min-inline-size: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+strong { margin-block-start: 6px; font-size: .875rem; line-height: 1.4; font-weight: 600; }
 .caption { display: flex; align-items: center; margin-inline-end: -4px; }
-.caption, small { font-size: .8125rem; color: var(--text-secondary); }
-.caption span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.caption .q-btn { min-width: 36px; min-height: 40px; }
-@media (pointer: coarse) { .caption .q-btn { min-width: 44px; min-height: 44px; } }
+.caption, small { font-size: .75rem; color: var(--text-secondary); }
+.caption > span { flex: 1; }
+.caption .q-btn { min-width: 32px; min-height: 30px; }
+.caption :deep(.q-btn .q-icon) { font-size: 18px; }
+@media (pointer: coarse) {
+  .caption .q-btn { min-width: 44px; min-height: 44px; }
+}
 </style>
