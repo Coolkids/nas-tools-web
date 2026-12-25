@@ -776,13 +776,7 @@ async function deleteSelectedHardlinks() {
 
 <template>
   <div class="mediafile page-shell">
-    <PageHeader title="文件管理">
-      <template #actions>
-        <q-btn flat icon="refresh" label="刷新" :loading="loading && pendingDirectory === currentDir" @click="load()" />
-        <q-btn flat icon="link" label="查硬链接" aria-label="查询当前目录硬链接" @click="openHardlinkAll" />
-        <q-btn unelevated color="primary" icon="upload" label="转移当前目录" :disable="!directoryLoaded" @click="openTransferAll" />
-      </template>
-    </PageHeader>
+    <PageHeader title="文件管理" />
 
     <section class="path-card" aria-label="当前目录">
       <q-btn flat round icon="arrow_upward" aria-label="上一级" :disable="currentDir === '/'" @click="parentDir" />
@@ -818,6 +812,7 @@ async function deleteSelectedHardlinks() {
           </ul>
         </div>
         <q-btn unelevated color="primary" type="submit" label="前往" :disable="!pathInput.trim()" />
+        <q-btn flat type="button" icon="refresh" label="刷新" :loading="loading && pendingDirectory === currentDir" @click="load()" />
       </form>
     </section>
 
@@ -854,6 +849,10 @@ async function deleteSelectedHardlinks() {
         <header class="browser-heading">
           <h2 id="file-list-title">文件</h2>
           <span v-if="directoryLoaded" class="muted">{{ directoryFiles.length }} 项</span>
+          <div class="file-heading-actions" role="group" aria-label="当前目录操作">
+            <q-btn flat icon="link" label="查硬链接" aria-label="查询当前目录硬链接" :disable="!directoryLoaded" @click="openHardlinkAll" />
+            <q-btn unelevated color="primary" icon="upload" label="转移当前目录" :disable="!directoryLoaded" @click="openTransferAll" />
+          </div>
         </header>
         <div v-if="loading && !directoryLoaded" class="directory-skeleton" aria-hidden="true">
           <q-skeleton v-for="row in 4" :key="row" type="rect" height="44px" />
@@ -1116,7 +1115,7 @@ async function deleteSelectedHardlinks() {
 .path-crumbs span, .path-levels span { padding: 0.5rem; font-weight: 600; overflow-wrap: anywhere; }
 .path-crumbs :deep(.q-btn), .path-levels :deep(.q-btn) { max-inline-size: 100%; overflow-wrap: anywhere; }
 .path-levels { gap: 0.25rem; }
-.direct-path-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; flex: 1 1 100%; min-inline-size: 0; padding: 0.25rem; }
+.direct-path-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0.5rem; flex: 1 1 100%; min-inline-size: 0; padding: 0.25rem; }
 .path-combobox { position: relative; min-inline-size: 0; }
 .path-suggestions {
   position: absolute; inset-inline: 0; inset-block-start: calc(100% + 0.25rem); z-index: 10;
@@ -1136,9 +1135,11 @@ async function deleteSelectedHardlinks() {
 .file-browser { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-items: start; }
 .dir-panel, .file-panel { min-inline-size: 0; }
 .browser-heading {
-  display: flex; align-items: center; gap: 0.5rem; min-block-size: 3.25rem; box-sizing: border-box;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; min-block-size: calc(44px + 1rem + 1px); box-sizing: border-box;
   padding: 0.5rem 1rem; border-block-end: 1px solid var(--border-subtle);
 }
+.file-heading-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.375rem; margin-inline-start: auto; }
+.file-heading-actions :deep(.q-btn) { min-block-size: 44px; }
 .browser-heading h2, .dialog-heading { font-size: 1.125rem; line-height: 1.4; margin: 0; }
 .directory-list { list-style: none; margin: 0; padding: 0; max-block-size: 14rem; overflow: auto; }
 .directory-link {
