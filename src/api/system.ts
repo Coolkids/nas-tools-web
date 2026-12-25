@@ -1,6 +1,7 @@
 import { doAction } from './request'
 
 export interface MediaCountResult {
+  reason?: string
   code: number
   msg?: string
   Movie?: string

@@ -16,6 +16,12 @@ interface DownloadingResult {
   result: DownloadTask[]
 }
 
+export function getDownloadSummary() {
+  return doAction<{ code: number; total?: number; result: Omit<DownloadTask, 'title' | 'image'>[] }>(
+    'get_downloading', { summary: true }
+  )
+}
+
 interface PtResult {
   retcode: number
   retmsg?: string
