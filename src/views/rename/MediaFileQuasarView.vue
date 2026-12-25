@@ -1222,10 +1222,10 @@ async function deleteSelectedHardlinks() {
 }
 .file-name-button span {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  overflow: hidden; overflow-wrap: anywhere; color: var(--q-primary);
+  overflow: hidden; overflow-wrap: anywhere;
 }
 .file-name-button .q-icon { flex-shrink: 0; color: var(--q-primary); }
-.file-name-button:hover { color: var(--q-primary); }
+.file-name-button:hover { text-decoration: underline; }
 .file-size { color: var(--text-secondary); font-variant-numeric: tabular-nums; font-size: 0.875rem; }
 .file-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 0.125rem; grid-column: 1 / -1; justify-content: flex-start; }
 .file-ops :deep(.wide-file-action) { display: none; }
