@@ -410,7 +410,7 @@ function openTransferAll() {
 
 async function doTransfer() {
   if (!transferPath.value) return modal.warning('输入路径不能为空')
-  if (transferMinFilesize.value && isNaN(Number(transferMinFilesize.value))) return modal.warning('最小文件大小必须为数字')
+  if (transferMinFilesize.value && !/^\d+$/.test(transferMinFilesize.value.trim())) return modal.warning('最小文件大小必须为非负整数，单位为 MB')
   if (transferEpDetails.value && !/^\d{1,5}([,-]\d{1,5})?$/.test(transferEpDetails.value)) return modal.warning('起始集/终止集格式错误')
   if (transferEpOffset.value && !/^-?\d{1,5}$/.test(transferEpOffset.value)) return modal.warning('集数偏移格式错误')
   if ((transferEpDetails.value || transferEpOffset.value) && !transferEpFormat.value) return modal.warning('集数定位必须填写{ep}格式')
@@ -499,7 +499,7 @@ async function doHardlinkSearch() {
 }
 
 interface TmdbSearchItem {
-  tmdb_id: string
+  tmdb_id: string | number
   title: string
   year: string
   type: string
@@ -542,7 +542,7 @@ async function doTmdbSearch() {
 function confirmTmdbSearch() {
   const selected = tmdbSearchResults.value.find(item => tmdbSearchKey(item) === tmdbSearchSelected.value)
   if (selected) {
-    transferTmdb.value = selected.tmdb_id
+    transferTmdb.value = String(selected.tmdb_id)
     transferType.value = selected.type === '电影' ? 'MOV' : selected.type === '动漫' ? 'ANIME' : 'TV'
     if (transferType.value === 'MOV') {
       transferSeason.value = ''
