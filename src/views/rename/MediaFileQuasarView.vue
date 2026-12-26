@@ -10,7 +10,7 @@ import { useModalStore } from '@/stores/modal'
 import { nameTest, type NameTestData, type NameTestError } from '@/api/system'
 import { getConfig } from '@/api/config'
 import { mediaDetail } from '@/api/discovery'
-import { createTransferTask } from '@/api/transferTasks'
+import { createTransferTask, type TransferTask } from '@/api/transferTasks'
 
 interface FileItem {
   path: string
@@ -92,16 +92,16 @@ onMounted(async () => {
     return
   }
   if (typeof state?.fileDirectory === 'string' && route.query.folder) {
-    await load(state.fileDirectory)
+    await loadAvailableDirectory(state.fileDirectory)
     return
   }
   const queryPath = route.query.path as string
   if (queryPath) {
-    load(queryPath)
+    await loadAvailableDirectory(queryPath)
     return
   }
   if (dirs?.[0]?.save_path) {
-    load(getParentDir(dirs[0].save_path))
+    await loadAvailableDirectory(getParentDir(dirs[0].save_path))
     return
   }
   load(currentDir.value)
@@ -113,11 +113,32 @@ onBeforeUnmount(() => {
   window.removeEventListener('transfer-finished', refreshTransferredDirectory)
 })
 
-function refreshTransferredDirectory(event: Event) {
-  const task = (event as CustomEvent<{ source: string; return_dir: string }>).detail
-  if (!loading.value && [task.source, task.return_dir].includes(currentDir.value)) {
-    void load(currentDir.value)
+async function refreshTransferredDirectory(event: Event) {
+  const task = (event as CustomEvent<TransferTask>).detail
+  const current = loading.value ? pendingDirectory.value : currentDir.value
+  const directory = current.replace(/[/\\]+$/, '') || '/'
+  const inSource = directory === task.source || directory.startsWith(task.source + '/')
+  if (!inSource && directory !== task.return_dir) return
+
+  // 来源目录已被清理时，直接打开上级目录并替换失效的历史记录
+  const target = inSource && task.state === 'succeeded' && task.return_dir !== task.source
+    ? task.return_dir : current
+  await loadAvailableDirectory(target, current)
+}
+
+// 页面初始化期间任务也可能结束，此时完成事件早于首次目录请求
+async function loadAvailableDirectory(target: string, current = target) {
+  while (!await load(target)) {
+    if (directoryError.value?.path !== target || directoryError.value.code !== 404 || target === '/') return
+    target = getParentDir(target.replace(/[/\\]+$/, ''))
   }
+  if (target === current) return
+  if (initialDirectory === current) initialDirectory = target
+  await router.replace({
+    name: 'mediafile',
+    query: { ...route.query, path: route.query.path ? target : undefined, folder: `${Date.now().toString(36)}-${++directoryHistoryId}` },
+    state: { fileDirectory: target, transferDir: null, transferSource: null }
+  })
 }
 
 function locateTransferSource(event: Event) {
