@@ -177,8 +177,9 @@ function switchPanel(value: string) {
         <p>Streamable HTTP · 配置模板不含密钥。将占位符替换为专用 Token，勿使用 NAS 登录密码。</p>
       </section>
       <div class="card content">
-        <q-tabs :model-value="panel" align="left" active-color="primary" indicator-color="primary" :breakpoint="0" @update:model-value="switchPanel">
+        <q-tabs aria-label="MCP 管理" :model-value="panel" align="left" active-color="primary" indicator-color="primary" :breakpoint="0" @update:model-value="switchPanel">
           <q-tab :disable="busy" name="tokens" label="访问令牌" /><q-tab v-if="service.roots" :disable="busy" name="roots" label="整理目录" />
+          <q-tab v-if="service.batches" id="mcp-batches-tab" :disable="busy" name="batches" label="整理审批" />
           <q-tab :disable="busy" name="report" label="订阅检查" /><q-tab :disable="busy" name="logs" label="调用记录" />
         </q-tabs>
         <q-separator />
@@ -196,7 +197,7 @@ function switchPanel(value: string) {
             </div>
           </article>
         </section>
-        <section v-else-if="panel === 'batches'">
+        <section v-else-if="panel === 'batches'" role="tabpanel" aria-labelledby="mcp-batches-tab">
           <div class="line"><h2>整理审批</h2><q-btn flat label="刷新批次" :disable="busy" @click="run(load)" /></div>
           <p v-if="!service.batches?.length">暂无整理批次。</p>
           <p v-else>显示最近 20 批，优先显示待处理批次。每批独立授权。暂停后请重新批准，由原令牌继续调用。</p>
