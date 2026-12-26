@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { doAction } from '@/api'
 import PageHeader from '@/components/PageHeader.vue'
+import EpisodeOffsetEditor from '@/components/settings/EpisodeOffsetEditor.vue'
 import HelpTip from '@/components/HelpTip.vue'
 import PosterPreview from '@/components/PosterPreview.vue'
 import { useModalStore } from '@/stores/modal'
@@ -283,6 +284,7 @@ async function submitWord() {
     Object.entries(form).forEach(([key, value]) => {
       payload[key] = String(value ?? '')
     })
+    if (form.type === 3 || form.type === 4) payload.regex = '1'
     const res = await doAction<{ code: number; msg?: string }>('add_or_edit_custom_word', payload)
     if (res.code === 0) {
       editVisible.value = false
@@ -745,7 +747,7 @@ onMounted(load)
       </section>
     </div>
 
-    <q-dialog v-model="editVisible" position="right" :maximized="$q.screen.lt.sm" persistent
+    <q-dialog v-model="editVisible" :maximized="$q.screen.lt.sm" persistent
       ><q-card class="edit-dialog"
         ><q-card-section class="row items-center no-wrap"
           ><div class="text-h6">{{ editTitle }} · {{ active ? groupName(active) : '' }}</div>
@@ -760,9 +762,8 @@ onMounted(load)
         ><q-separator /><q-form @submit.prevent="submitWord"
           ><q-card-section class="dialog-body"
             ><q-option-group v-model="form.type" :options="wordTypes" color="primary" inline class="type-options" />
-            <div class="form-grid q-mt-md">
+            <div v-if="form.type !== 4" class="form-grid q-mt-md">
               <q-input
-                v-if="form.type !== 4"
                 v-model="form.new_replaced"
                 outlined
                 dense
@@ -777,37 +778,25 @@ onMounted(load)
                 placeholder="替换词"
               />
             </div>
-            <q-banner v-if="form.type === 3 || form.type === 4" dense rounded class="hint q-mt-md"
-              >集偏移规则会在前、后定位词之间提取集数：前定位词填写集数前的内容，后定位词填写集数后的内容；偏移支持
-              -10、EP+1、2*EP、2*EP-1 等表达式。</q-banner
-            >
-            <div v-if="form.type === 3 || form.type === 4" class="form-grid q-mt-md">
-              <q-input
-                v-model="form.new_front"
-                outlined
-                dense
-                label="前定位词（集数前） *"
-                placeholder="如 第"
-              /><q-input
-                v-model="form.new_back"
-                outlined
-                dense
-                label="后定位词（集数后） *"
-                placeholder="如 集"
-              /><q-input v-model="form.new_offset" outlined dense label="偏移集数 *" placeholder="如 -10 或 EP+1"
-                ><template #append
-                  ><HelpTip text="定位词标定集数位置；偏移支持 EP+1、2*EP、2*EP-1 等表达式。" /></template
-              ></q-input>
-            </div>
+            <EpisodeOffsetEditor
+              v-if="editVisible && (form.type === 3 || form.type === 4)"
+              class="q-mt-md"
+              :replace-first="form.type === 3"
+              v-model:front="form.new_front"
+              v-model:back="form.new_back"
+              v-model:offset="form.new_offset"
+              v-model:replaced="form.new_replaced"
+              v-model:replacement="form.new_replace"
+            />
             <div class="form-grid q-mt-md">
               <q-select
+                v-if="form.type !== 3 && form.type !== 4"
                 v-model="form.regex"
                 outlined
                 dense
                 emit-value
                 map-options
                 label="正则表达式"
-                :disable="form.type === 3 || form.type === 4"
                 :options="[
                   { value: 1, label: '使用' },
                   { value: 0, label: '不使用' }
@@ -1079,8 +1068,7 @@ tbody tr:hover,
   background: var(--surface-muted);
 }
 .group.current,
-.batch,
-.hint {
+.batch {
   background: color-mix(in srgb, var(--q-primary) 10%, var(--surface));
   color: var(--q-primary);
 }
@@ -1374,22 +1362,26 @@ mark {
   overflow-wrap: anywhere;
 }
 .edit-dialog {
-  height: 100dvh;
-  max-height: 100dvh !important;
-  border-radius: 0;
   display: flex;
   flex-direction: column;
 }
 .edit-dialog form {
-  flex: 1;
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   min-height: 0;
 }
 .edit-dialog .dialog-body {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   max-height: none;
+}
+.edit-dialog .text-h6 {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.edit-dialog .dialog-actions {
+  flex-shrink: 0;
 }
 .dialog-actions {
   background: var(--surface);
