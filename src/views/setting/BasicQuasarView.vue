@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter, type LocationQuery } from 'vue-router'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import HelpTip from '@/components/HelpTip.vue'
 import CacheManagement from '@/components/CacheManagement.vue'
@@ -39,72 +39,24 @@ const RMT_MODES: Option[] = [
   { value: 'rustfs', label: 'rustfs移动' }
 ]
 
-const settingTabs = ['system', 'media', 'service', 'security', 'ai', 'cache', 'database', 'laboratory']
-const activeTab = ref(settingTabs.includes(String(route.query.tab)) ? String(route.query.tab) : 'system')
-const cacheManagement = ref<InstanceType<typeof CacheManagement>[]>([])
-const databaseManagement = ref<InstanceType<typeof DatabaseManagement>[]>([])
-const recognitionSettings = ref<InstanceType<typeof RecognitionSettingsPanel>[]>([])
+const groups = [
+  { id: 'system', title: '系统', icon: 'settings', description: '管理 Web 登录、网络访问和日志输出。' },
+  { id: 'media', title: '媒体', icon: 'video_library', description: '配置 TMDB 匹配、文件转移和重命名规则。' },
+  { id: 'service', title: '服务', icon: 'schedule', description: '设置定时任务、下载监控和远程搜索行为。' },
+  { id: 'security', title: '安全', icon: 'shield', description: '管理 API 密钥和允许发送 Webhook 的来源。' },
+  { id: 'ai', title: '媒体识别', icon: 'image_search', description: '管理识别服务和匹配策略。' },
+  { id: 'cache', title: '缓存', icon: 'memory', description: '查看缓存用量，管理存储和识别缓存。' },
+  { id: 'database', title: '数据库', icon: 'storage', description: '管理数据库备份、恢复和空间维护。' },
+  { id: 'laboratory', title: '实验室', icon: 'science', description: '试用豆瓣名称联想和 TMDB 代理服务。' }
+]
+const compact = ref(true)
+const selected = computed(() => groups.find(group => group.id === route.query.tab))
+const current = computed(() => selected.value ?? groups[0]!)
+const cacheManagement = ref<InstanceType<typeof CacheManagement>>()
+const databaseManagement = ref<InstanceType<typeof DatabaseManagement>>()
+const recognitionSettings = ref<InstanceType<typeof RecognitionSettingsPanel>>()
 const form = reactive<Record<string, unknown>>({})
-async function refreshCacheManagement() {
-  await Promise.all(cacheManagement.value.map((panel) => panel.refresh()))
-}
-async function confirmStorageTabLeave() {
-  const recognition = recognitionSettings.value[0]
-  if (['ai', 'cache'].includes(activeTab.value) && recognition && !await recognition.confirmLeave()) return false
-  const panel = activeTab.value === 'cache' ? cacheManagement.value[0]
-    : activeTab.value === 'database' ? databaseManagement.value[0] : undefined
-  return panel?.confirmLeave ? panel.confirmLeave() : true
-}
-
-async function activateTab(tab: string, updateRoute: boolean) {
-  const next = settingTabs.includes(tab) ? tab : 'system'
-  if (activeTab.value === next) return
-  if (!await confirmStorageTabLeave()) {
-    if (!updateRoute && route.query.tab !== activeTab.value) {
-      void router.replace({ query: { ...route.query, tab: activeTab.value } })
-    }
-    return
-  }
-
-  activeTab.value = next
-  if (updateRoute && route.query.tab !== next) {
-    const query: LocationQuery = { ...route.query, tab: next }
-    void router.replace({ query })
-  }
-  if (next === 'cache') void refreshCacheManagement()
-  if (next === 'database') void Promise.all(databaseManagement.value.map((panel) => panel.refresh()))
-}
-
-watch(() => route.query.tab, (tab) => {
-  void activateTab(String(tab || 'system'), false)
-})
-
-function requestTabChange(tab: string) {
-  void activateTab(tab, true)
-}
-
-const SYSTEM_KEYS = [
-  'app.logtype', 'app.logpath', 'app.logserver', 'app.loglevel', 'app.wallpaper',
-  'app.web_port', 'app.login_user', 'app.login_password', 'app.ssl_cert', 'app.ssl_key',
-  'app.proxies', 'app.domain', 'app.user_agent'
-]
-const MEDIA_KEYS = [
-  'app.rmt_tmdbkey', 'app.tmdb_domain', 'app.rmt_match_mode', 'media.category',
-  'pt.rmt_mode', 'media.min_filesize', 'media.attachment_patterns', 'media.ignored_paths', 'media.ignored_files',
-  'pt.download_order', 'media.movie_name_format', 'media.tv_name_format',
-  'media.filesize_cover', 'media.refresh_mediaserver', 'media.nfo_poster'
-]
-const SERVICE_KEYS = [
-  'pt.search_rss_interval',
-  'media.mediasync_interval', 'pt.pt_monitor', 'pt.pt_monitor_only',
-  'pt.search_auto', 'pt.search_no_result_rss'
-]
-const SECURITY_KEYS = [
-  'security.media_server_webhook_allow_ip.ipv4', 'security.media_server_webhook_allow_ip.ipv6',
-  'security.telegram_webhook_allow_ip.ipv4', 'security.telegram_webhook_allow_ip.ipv6',
-  'security.synology_webhook_allow_ip.ipv4', 'security.synology_webhook_allow_ip.ipv6', 'security.api_key'
-]
-const LAB_KEYS = ['laboratory.use_douban_titles', 'laboratory.tmdb_proxy']
+const saved = reactive<Record<string, unknown>>({})
 
 const SCRAPER_NFO = [
   { group: '电影', items: [
@@ -143,61 +95,155 @@ const SELECT_OPTIONS = {
   downloadOrder: [{ value: '', label: '默认' }, { value: 'site', label: '站点优先' }, { value: 'seeder', label: '做种数优先' }]
 }
 
-const SYSTEM_FIELDS: SettingField[] = [
-  { key: 'app.logtype', label: '日志输出类型', kind: 'select', options: SELECT_OPTIONS.logtype, help: '选择日志输出位置。' },
-  { key: 'app.logpath', label: '日志文件路径', placeholder: '/config/logs', help: '日志输出类型为文件时需要配置。' },
-  { key: 'app.logserver', label: '日志中心地址', placeholder: '127.0.0.1:514', help: '日志中心地址和端口。' },
-  { key: 'app.loglevel', label: '日志级别', kind: 'select', options: SELECT_OPTIONS.loglevel, help: '一般使用 INFO，排查问题时可使用 DEBUG。' },
-  { key: 'app.wallpaper', label: 'WEB壁纸来源', kind: 'select', options: SELECT_OPTIONS.wallpaper, help: '登录界面壁纸来源。' },
-  { key: 'app.web_port', label: 'WEB服务端口', placeholder: '3000' },
-  { key: 'app.login_user', label: 'WEB管理用户', placeholder: 'admin' },
-  { key: 'app.login_password', label: 'WEB管理密码', type: 'password', placeholder: 'password' },
-  { key: 'app.ssl_cert', label: 'HTTPS证书文件路径', placeholder: 'pem格式证书' },
-  { key: 'app.ssl_key', label: 'HTTPS密钥文件路径' },
-  { key: 'app.proxies', label: '代理服务器', placeholder: '127.0.0.1:7890', help: '支持 Http、socks5、socks5h 协议。' },
-  { key: 'app.domain', label: '外网访问地址', placeholder: 'http://IP:PORT' },
-  { key: 'app.user_agent', label: 'User-Agent', placeholder: 'Mozilla/5.0 ...' }
-]
-const MEDIA_FIELDS: SettingField[] = [
-  { key: 'app.rmt_tmdbkey', label: 'TMDB API Key', placeholder: '支持多个 key，用 ; 分隔', help: '需要在 themoviedb.org 申请 API Key。' },
-  { key: 'app.tmdb_domain', label: 'TMDB域名', kind: 'select', options: SELECT_OPTIONS.tmdbDomain },
-  { key: 'app.rmt_match_mode', label: 'TMDB匹配模式', kind: 'select', options: SELECT_OPTIONS.matchMode },
-  { key: 'media.category', label: '二级分类策略', placeholder: 'default-category' },
-  { key: 'pt.rmt_mode', label: '默认文件转移方式', kind: 'select', options: RMT_MODES },
-  { key: 'media.min_filesize', label: '转移最小文件大小(MB)', placeholder: '200' },
-  { key: 'media.attachment_patterns', label: '转移附带文件', placeholder: '例如 (?i)\\.pdf$;^说明.*\\.txt$' },
-  { key: 'media.ignored_paths', label: '文件路径转移忽略词', placeholder: '正则表达式，;分隔' },
-  { key: 'media.ignored_files', label: '文件名转移忽略词', placeholder: '正则表达式，;分隔' },
-  { key: 'pt.download_order', label: '下载优先规则', kind: 'select', options: SELECT_OPTIONS.downloadOrder },
-  { key: 'media.movie_name_format', label: '电影重命名格式', placeholder: '{title} ({year})/{title}-{part} ({year}) - {videoFormat}' },
-  { key: 'media.tv_name_format', label: '电视剧重命名格式', placeholder: '{title} ({year})/Season {season}/{title}-{part} - {season_episode}' },
-  { key: 'media.filesize_cover', label: '高质量文件覆盖', kind: 'toggle', help: '更高质量的同名文件会覆盖媒体库文件。' },
-  { key: 'media.refresh_mediaserver', label: '实时刷新媒体库', kind: 'toggle', help: '转移完成后刷新 Emby、Jellyfin 或 Plex。' },
-  { key: 'media.nfo_poster', label: '刮削元数据及图片', kind: 'toggle', help: '自动生成 nfo 描述文件及图片。' }
-]
-const SERVICE_FIELDS: SettingField[] = [
-  { key: 'pt.search_rss_interval', label: '订阅搜索周期(小时)', placeholder: '留空关闭订阅定时搜索' },
-  { key: 'media.mediasync_interval', label: '媒体库同步周期(小时)', placeholder: '留空关闭媒体库同步' },
-  { key: 'pt.pt_monitor', label: '下载软件监控', kind: 'toggle' },
-  { key: 'pt.pt_monitor_only', label: '只管理NAStool下载', kind: 'toggle' },
-  { key: 'pt.search_auto', label: '远程搜索自动择优下载', kind: 'toggle' },
-  { key: 'pt.search_no_result_rss', label: '远程下载不完整自动订阅', kind: 'toggle' }
-]
-const SECURITY_FIELDS: SettingField[] = [
-  { key: 'security.media_server_webhook_allow_ip.ipv4', label: '媒体服务器Webhook源IPv4', placeholder: '允许的IPv4 CIDR' },
-  { key: 'security.media_server_webhook_allow_ip.ipv6', label: '媒体服务器Webhook源IPv6', placeholder: '允许的IPv6 CIDR' },
-  { key: 'security.telegram_webhook_allow_ip.ipv4', label: 'Telegram源IPv4', placeholder: '允许的IPv4 CIDR' },
-  { key: 'security.telegram_webhook_allow_ip.ipv6', label: 'Telegram源IPv6', placeholder: '允许的IPv6 CIDR' },
-  { key: 'security.synology_webhook_allow_ip.ipv4', label: 'Synology Chat源IPv4', placeholder: '允许的IPv4 CIDR' },
-  { key: 'security.synology_webhook_allow_ip.ipv6', label: 'Synology Chat源IPv6', placeholder: '允许的IPv6 CIDR' },
-  { key: 'security.api_key', label: 'API密钥' }
-]
-const LAB_FIELDS: SettingField[] = [
-  { key: 'laboratory.use_douban_titles', label: '使用豆瓣名称联想', kind: 'toggle' },
-  { key: 'laboratory.tmdb_proxy', label: '使用TMDB代理服务', kind: 'toggle' }
-]
-const LAB_FIELD_GROUPS = [{ tab: 'laboratory', title: '其他实验室功能',
-  description: 'TMDB 访问及名称处理相关选项。', keys: LAB_KEYS }]
+type Section = { title: string; fields: SettingField[] }
+const sections: Record<string, Section[]> = {
+  system: [
+    { title: '管理账号', fields: [
+      { key: 'app.login_user', label: '管理员用户名', placeholder: 'admin' },
+      { key: 'app.login_password', label: '管理员密码', type: 'password', placeholder: '请输入密码' }
+    ] },
+    { title: 'Web 访问', fields: [
+      { key: 'app.web_port', label: 'Web 服务端口', placeholder: '3000' },
+      { key: 'app.domain', label: '外网访问地址', placeholder: 'http://IP:PORT' },
+      { key: 'app.wallpaper', label: '登录页壁纸来源', kind: 'select', options: SELECT_OPTIONS.wallpaper, help: '登录界面壁纸来源。' },
+      { key: 'app.proxies', label: '代理服务器', placeholder: '127.0.0.1:7890', help: '支持 Http、socks5、socks5h 协议。' }
+    ] },
+    { title: 'HTTPS 证书', fields: [
+      { key: 'app.ssl_cert', label: 'HTTPS 证书文件路径', placeholder: 'pem格式证书' },
+      { key: 'app.ssl_key', label: 'HTTPS 密钥文件路径' }
+    ] },
+    { title: '日志输出', fields: [
+      { key: 'app.logtype', label: '日志输出类型', kind: 'select', options: SELECT_OPTIONS.logtype, help: '选择日志输出位置。' },
+      { key: 'app.loglevel', label: '日志级别', kind: 'select', options: SELECT_OPTIONS.loglevel, help: '一般使用 INFO，排查问题时可使用 DEBUG。' },
+      { key: 'app.logpath', label: '日志文件路径', placeholder: '/config/logs', help: '日志输出类型为文件时需要配置。' },
+      { key: 'app.logserver', label: '日志中心地址', placeholder: '127.0.0.1:514', help: '日志中心地址和端口。' }
+    ] },
+    { title: '请求标识', fields: [
+      { key: 'app.user_agent', label: 'User-Agent', placeholder: 'Mozilla/5.0 ...' }
+    ] },
+  ],
+  media: [
+    { title: 'TMDB 匹配', fields: [
+      { key: 'app.rmt_tmdbkey', label: 'TMDB API Key', placeholder: '支持多个 key，用 ; 分隔', help: '需要在 themoviedb.org 申请 API Key。' },
+      { key: 'app.tmdb_domain', label: 'TMDB域名', kind: 'select', options: SELECT_OPTIONS.tmdbDomain },
+      { key: 'app.rmt_match_mode', label: 'TMDB匹配模式', kind: 'select', options: SELECT_OPTIONS.matchMode }
+    ] },
+    { title: '下载与转移', fields: [
+      { key: 'pt.download_order', label: '下载优先规则', kind: 'select', options: SELECT_OPTIONS.downloadOrder },
+      { key: 'pt.rmt_mode', label: '默认文件转移方式', kind: 'select', options: RMT_MODES },
+      { key: 'media.category', label: '二级分类策略', placeholder: 'default-category' },
+      { key: 'media.min_filesize', label: '转移最小文件大小(MB)', placeholder: '200' }
+    ] },
+    { title: '媒体库更新', fields: [
+      { key: 'media.filesize_cover', label: '高质量文件覆盖', kind: 'toggle', help: '更高质量的同名文件会覆盖媒体库文件。' },
+      { key: 'media.refresh_mediaserver', label: '实时刷新媒体库', kind: 'toggle', help: '转移完成后刷新 Emby、Jellyfin 或 Plex。' },
+      { key: 'media.nfo_poster', label: '刮削元数据及图片', kind: 'toggle', help: '自动生成 nfo 描述文件及图片。' }
+    ] },
+    { title: '文件筛选', fields: [
+      { key: 'media.attachment_patterns', label: '转移附带文件', placeholder: '例如 (?i)\\.pdf$;^说明.*\\.txt$' },
+      { key: 'media.ignored_paths', label: '文件路径转移忽略词', placeholder: '正则表达式，;分隔' },
+      { key: 'media.ignored_files', label: '文件名转移忽略词', placeholder: '正则表达式，;分隔' }
+    ] },
+    { title: '重命名规则', fields: [
+      { key: 'media.movie_name_format', label: '电影重命名格式', placeholder: '{title} ({year})/{title}-{part} ({year}) - {videoFormat}' },
+      { key: 'media.tv_name_format', label: '电视剧重命名格式', placeholder: '{title} ({year})/Season {season}/{title}-{part} - {season_episode}' }
+    ] },
+  ],
+  service: [
+    { title: '定时任务', fields: [
+      { key: 'pt.search_rss_interval', label: '订阅搜索周期(小时)', placeholder: '留空关闭订阅定时搜索' },
+      { key: 'media.mediasync_interval', label: '媒体库同步周期(小时)', placeholder: '留空关闭媒体库同步' }
+    ] },
+    { title: '下载监控', fields: [
+      { key: 'pt.pt_monitor', label: '下载软件监控', kind: 'toggle' },
+      { key: 'pt.pt_monitor_only', label: '只管理NAStool下载', kind: 'toggle' }
+    ] },
+    { title: '远程搜索', fields: [
+      { key: 'pt.search_auto', label: '远程搜索自动择优下载', kind: 'toggle' },
+      { key: 'pt.search_no_result_rss', label: '远程下载不完整自动订阅', kind: 'toggle' }
+    ] },
+  ],
+  security: [
+    { title: '接口访问', fields: [
+      { key: 'security.api_key', label: 'API密钥' }
+    ] },
+    { title: '媒体服务器', fields: [
+      { key: 'security.media_server_webhook_allow_ip.ipv4', label: '媒体服务器Webhook源IPv4', placeholder: '允许的IPv4 CIDR' },
+      { key: 'security.media_server_webhook_allow_ip.ipv6', label: '媒体服务器Webhook源IPv6', placeholder: '允许的IPv6 CIDR' }
+    ] },
+    { title: 'Telegram', fields: [
+      { key: 'security.telegram_webhook_allow_ip.ipv4', label: 'Telegram源IPv4', placeholder: '允许的IPv4 CIDR' },
+      { key: 'security.telegram_webhook_allow_ip.ipv6', label: 'Telegram源IPv6', placeholder: '允许的IPv6 CIDR' }
+    ] },
+    { title: 'Synology Chat', fields: [
+      { key: 'security.synology_webhook_allow_ip.ipv4', label: 'Synology Chat源IPv4', placeholder: '允许的IPv4 CIDR' },
+      { key: 'security.synology_webhook_allow_ip.ipv6', label: 'Synology Chat源IPv6', placeholder: '允许的IPv6 CIDR' }
+    ] },
+  ],
+  laboratory: [
+    { title: '实验功能', fields: [
+      { key: 'laboratory.use_douban_titles', label: '使用豆瓣名称联想', kind: 'toggle' },
+      { key: 'laboratory.tmdb_proxy', label: '使用TMDB代理服务', kind: 'toggle' }
+    ] },
+  ],
+}
+
+const keysFor = (tab: string) => sections[tab]?.flatMap(section => section.fields.map(field => field.key)) ?? []
+const SYSTEM_KEYS = keysFor('system')
+const MEDIA_KEYS = keysFor('media')
+const SERVICE_KEYS = keysFor('service')
+const SECURITY_KEYS = keysFor('security')
+const LAB_KEYS = keysFor('laboratory')
+const activeSections = computed(() => (sections[current.value.id] ?? []).map(section => ({
+  ...section,
+  fields: section.fields.filter(field => {
+    if (field.key === 'app.logpath') return form['app.logtype'] === 'file'
+    if (field.key === 'app.logserver') return form['app.logtype'] === 'server'
+    return true
+  })
+})))
+const keys = computed(() => keysFor(current.value.id))
+const dirty = computed(() => keys.value.some(key => form[key] !== saved[key]))
+const editing = computed(() => !!selected.value || !compact.value || dirty.value)
+const ready = computed(() => Object.keys(config.value).length > 0)
+
+function resetGroup() {
+  keys.value.forEach(key => { form[key] = saved[key] })
+}
+
+async function canLeave(switching: boolean) {
+  if (saving.value || scriptSaving.value) return false
+  if (dirty.value && !await modal.confirm('离开将放弃本组尚未保存的修改。', '放弃修改？')) return false
+  if (switching && recognitionSettings.value && !await recognitionSettings.value.confirmLeave()) return false
+  const panel = cacheManagement.value ?? databaseManagement.value
+  return panel ? panel.confirmLeave() : true
+}
+
+onBeforeRouteLeave(() => canLeave(false))
+onBeforeRouteUpdate(to => {
+  if (to.query.tab !== route.query.tab) return canLeave(true)
+})
+watch(() => route.query.tab, () => {
+  Object.assign(form, saved)
+  window.scrollTo(0, 0)
+})
+
+function navigate(tab?: string) {
+  const query = { ...route.query, tab, task: undefined }
+  if (!tab && window.history.state?.fromBasicIndex) router.back()
+  else if (compact.value && tab) void router.push({ query, state: { fromBasicIndex: true } })
+  else void router.replace({ query, state: { fromBasicIndex: false } })
+}
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  event.preventDefault()
+  event.returnValue = true
+}
+watch(dirty, changed => {
+  if (changed) window.addEventListener('beforeunload', beforeUnload)
+  else window.removeEventListener('beforeunload', beforeUnload)
+})
+onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
 
 const SETTING_DESCRIPTIONS: Record<string, string> = {
   'app.web_port': 'WEB 界面监听的端口，修改后需要重新启动服务。',
@@ -294,11 +340,6 @@ function syncForm() {
   releaseGroups.value = str('laboratory.release_groups')
 }
 
-const laboratoryFieldSections = computed(() => LAB_FIELD_GROUPS.map((section) => ({
-  ...section,
-  fields: LAB_FIELDS.filter((field) => section.keys.includes(field.key))
-})).filter((section) => section.fields.length))
-
 function setValue(key: string, value: unknown) {
   form[key] = value
 }
@@ -309,21 +350,19 @@ function setBoolean(key: string, value: boolean | null) {
 
 async function loadData() {
   await load()
+  if (!ready.value) return
   syncForm()
+  Object.assign(saved, form)
 }
 
-async function saveSection(keys: string[]) {
-  const items: Record<string, unknown> = {}
-  keys.forEach((key) => { items[key] = form[key] })
-  await save(items)
-}
-
-async function saveLaboratory() {
-  await saveSection(LAB_KEYS)
+async function saveGroup() {
+  if (!dirty.value || saving.value || !ready.value) return
+  const items = Object.fromEntries(keys.value.map(key => [key, form[key]]))
+  if (await save(items)) Object.assign(saved, items)
 }
 
 function openScraper() {
-  syncForm()
+  SCRAPER_KEYS.forEach(key => { form[key] = saved[key] })
   scraperVisible.value = true
 }
 
@@ -332,7 +371,10 @@ async function saveScraper() {
     acc[key] = form[key]
     return acc
   }, {} as Record<string, unknown>))
-  if (ok) scraperVisible.value = false
+  if (ok) {
+    SCRAPER_KEYS.forEach(key => { saved[key] = form[key] })
+    scraperVisible.value = false
+  }
 }
 
 async function openScript() {
@@ -365,15 +407,17 @@ async function saveScript() {
 }
 
 function openReleaseGroups() {
-  releaseGroups.value = String(form['laboratory.release_groups'] || getCfg('laboratory.release_groups') || '')
+  releaseGroups.value = String(form['laboratory.release_groups'] ?? getCfg('laboratory.release_groups') ?? '')
   releaseGroupsVisible.value = true
 }
 
 async function saveReleaseGroups() {
   const value = releaseGroups.value.replace(/;$/g, '')
-  form['laboratory.release_groups'] = value
   const ok = await save({ 'laboratory.release_groups': value })
-  if (ok) releaseGroupsVisible.value = false
+  if (ok) {
+    form['laboratory.release_groups'] = value
+    releaseGroupsVisible.value = false
+  }
 }
 
 onMounted(loadData)
@@ -381,33 +425,40 @@ onMounted(loadData)
 
 <template>
   <div class="basic-view page-shell">
-    <PageHeader title="基础设置" description="系统、媒体、服务、安全、媒体识别、缓存与数据库配置" />
-    <q-card flat bordered class="settings-card">
-      <q-tabs :model-value="activeTab" active-color="primary" indicator-color="primary" align="left" narrow-indicator scrollable @update:model-value="requestTabChange">
-        <q-tab name="system" label="系统" />
-        <q-tab name="media" label="媒体" />
-        <q-tab name="service" label="服务" />
-        <q-tab name="security" label="安全" />
-        <q-tab name="ai" label="媒体识别" />
-        <q-tab name="cache" label="缓存" />
-        <q-tab name="database" label="数据库" />
-        <q-tab name="laboratory" label="实验室" />
-      </q-tabs>
-      <q-separator />
-      <q-tab-panels :model-value="activeTab" animated>
-        <q-tab-panel v-for="(fields, tab) in { system: SYSTEM_FIELDS, media: MEDIA_FIELDS, service: SERVICE_FIELDS, security: SECURITY_FIELDS, ai: [], cache: [], database: [], laboratory: LAB_FIELDS }" :key="tab" :name="tab">
-          <DatabaseManagement v-if="tab === 'database'" ref="databaseManagement" :task-id="route.query.tab === 'database' && typeof route.query.task === 'string' ? route.query.task : undefined" />
-          <RecognitionSettingsPanel v-else-if="tab === 'ai'" ref="recognitionSettings" />
-          <template v-else-if="['cache', 'laboratory'].includes(tab)">
-            <CacheManagement v-if="tab === 'cache'" ref="cacheManagement" />
-            <RecognitionSettingsPanel v-if="tab === 'cache'" ref="recognitionSettings" cache-only class="q-mt-xl" @saved="refreshCacheManagement" />
-            <section v-for="section in laboratoryFieldSections.filter((section) => section.tab === tab && tab !== 'cache')" :key="section.title" class="laboratory-settings-group">
-              <div class="laboratory-group-heading">
-                <div class="text-subtitle1">{{ section.title }}</div>
-                <div class="text-caption text-secondary">{{ section.description }}</div>
-              </div>
+    <q-resize-observer @resize="compact = $event.width < 800" />
+    <PageHeader v-if="!compact || !editing" title="基础设置" />
+    <div class="settings-layout" :class="{ compact }">
+      <nav v-if="!compact || !editing" aria-label="基础设置分组">
+        <button v-for="group in groups" :key="group.id" type="button"
+          :aria-current="editing && current.id === group.id ? 'page' : undefined"
+          @click="current.id !== group.id || !editing ? navigate(group.id) : undefined">
+          <q-icon :name="group.icon" size="20px" />
+          <span>{{ group.title }}<small v-if="compact">{{ group.description }}</small></span>
+          <q-icon v-if="compact" name="chevron_right" size="20px" />
+        </button>
+      </nav>
+      <section v-if="editing" :key="current.id" class="editor">
+        <q-btn v-if="compact" flat no-caps icon="arrow_back" label="基础设置" @click="navigate()" />
+        <header v-if="current.id !== 'database'">
+          <h2>{{ current.title }}</h2>
+          <p>{{ current.description }}</p>
+        </header>
+        <DatabaseManagement v-if="current.id === 'database'" ref="databaseManagement"
+          :task-id="typeof route.query.task === 'string' ? route.query.task : undefined" />
+        <RecognitionSettingsPanel v-else-if="current.id === 'ai'" ref="recognitionSettings" />
+        <template v-else-if="current.id === 'cache'">
+          <CacheManagement ref="cacheManagement" />
+          <RecognitionSettingsPanel ref="recognitionSettings" cache-only class="q-mt-xl" @saved="cacheManagement?.refresh()" />
+        </template>
+        <q-linear-progress v-else-if="loading" indeterminate />
+        <div v-else-if="!ready" role="alert">无法加载配置 <q-btn flat color="primary" label="重试" @click="loadData" /></div>
+        <form v-else @submit.prevent="saveGroup">
+          <div v-for="section in activeSections" :key="section.title" class="block-section">
+            <fieldset>
+              <legend>{{ section.title }}</legend>
               <div class="setting-grid">
-                <div v-for="field in section.fields" :key="field.key" class="setting-field">
+                <div v-for="field in section.fields" :key="field.key" class="setting-field"
+                  :class="{ wide: field.key.endsWith('_name_format') || field.key === 'media.attachment_patterns' }">
                   <div v-if="field.kind === 'toggle'" class="setting-toggle-row">
                     <q-toggle :model-value="Boolean(form[field.key])" color="primary" :label="field.label" class="toggle-field" @update:model-value="setBoolean(field.key, $event)">
                       <HelpTip v-if="fieldHelp(field)" :text="fieldHelp(field)" />
@@ -416,38 +467,29 @@ onMounted(loadData)
                   <q-select v-else-if="field.kind === 'select'" :model-value="String(form[field.key] ?? '')" outlined dense emit-value map-options :label="field.label" :options="field.options" @update:model-value="setValue(field.key, $event)">
                     <template #append><HelpTip v-if="fieldHelp(field)" :text="fieldHelp(field)" /></template>
                   </q-select>
-                  <q-input v-else :model-value="String(form[field.key] ?? '')" outlined dense :label="field.label" :type="field.type || 'text'" :min="field.min" :step="field.step" :placeholder="field.placeholder" @update:model-value="setValue(field.key, field.type === 'number' ? Number($event) : $event)">
+                  <q-input v-else :model-value="String(form[field.key] ?? '')" outlined dense :label="field.label" :type="field.type || 'text'" :placeholder="field.placeholder" @update:model-value="setValue(field.key, field.type === 'number' ? Number($event) : $event)">
                     <template #append><HelpTip v-if="fieldHelp(field)" :text="fieldHelp(field)" /></template>
                   </q-input>
+                  <small v-if="field.key.endsWith('_name_format') || field.key === 'media.attachment_patterns'">示例 {{ field.placeholder }}</small>
                 </div>
               </div>
-            </section>
-          </template>
-          <div v-else class="setting-grid">
-            <template v-for="field in fields" :key="field.key">
-              <div class="setting-field">
-                <div v-if="field.kind === 'toggle'" class="setting-toggle-row">
-                  <q-toggle :model-value="Boolean(form[field.key])" color="primary" :label="field.label" class="toggle-field" @update:model-value="setBoolean(field.key, $event)">
-                    <HelpTip v-if="fieldHelp(field)" :text="fieldHelp(field)" />
-                  </q-toggle>
-                </div>
-                <q-select v-else-if="field.kind === 'select'" :model-value="String(form[field.key] ?? '')" outlined dense emit-value map-options :label="field.label" :options="field.options" @update:model-value="setValue(field.key, $event)">
-                  <template #append><HelpTip v-if="fieldHelp(field)" :text="fieldHelp(field)" /></template>
-                </q-select>
-                <q-input v-else :model-value="String(form[field.key] ?? '')" outlined dense :label="field.label" :type="field.type || 'text'" :placeholder="field.placeholder" @update:model-value="setValue(field.key, field.type === 'number' ? Number($event) : $event)">
-                  <template #append><HelpTip v-if="fieldHelp(field)" :text="fieldHelp(field)" /></template>
-                </q-input>
-              </div>
+            </fieldset>
+          </div>
+          <div v-if="current.id === 'system' || current.id === 'media'" class="extras">
+            <q-btn v-if="current.id === 'system'" type="button" flat no-caps color="primary" label="自定义 CSS / JavaScript" @click="openScript" />
+            <template v-else>
+              <q-btn type="button" flat color="primary" label="刮削设置" @click="openScraper" />
+              <q-btn type="button" flat color="primary" label="自定义制作组 / 字幕组" @click="openReleaseGroups" />
             </template>
           </div>
-          <div v-if="!['database', 'ai', 'cache'].includes(tab)" class="card-footer">
-            <template v-if="tab === 'system'"><q-btn outline color="primary" label="自定义 CSS/JavaScript" @click="openScript" /></template>
-            <template v-if="tab === 'media'"><q-btn outline color="primary" label="刮削设置" @click="openScraper" /><q-btn outline color="primary" label="自定义制作组/字幕组" @click="openReleaseGroups" /></template>
-            <q-btn color="primary" unelevated :label="tab === 'cache' ? '保存缓存策略' : '保存'" :loading="saving" @click="tab === 'laboratory' ? saveLaboratory() : saveSection(tab === 'system' ? SYSTEM_KEYS : tab === 'media' ? MEDIA_KEYS : tab === 'service' ? SERVICE_KEYS : SECURITY_KEYS)" />
+          <div class="basic-save">
+            <span role="status">{{ dirty ? '未保存' : '' }}</span>
+            <q-btn type="button" flat label="撤销" :disable="!dirty || saving" @click="resetGroup" />
+            <q-btn type="submit" color="primary" unelevated :label="'保存' + current.title + '设置'" :disable="!dirty" :loading="saving" />
           </div>
-        </q-tab-panel>
-      </q-tab-panels>
-    </q-card>
+        </form>
+      </section>
+    </div>
 
     <q-dialog v-model="scraperVisible" :maximized="$q.screen.lt.sm" persistent>
       <q-card class="dialog-card scraper-dialog">
@@ -479,19 +521,37 @@ onMounted(loadData)
 </template>
 
 <style scoped>
-.basic-view { min-width: 0; }
-.settings-card { overflow: hidden; }
-.setting-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; }
-.setting-field { min-width: 0; }
-.laboratory-settings-group { margin-top: 18px; padding: 16px; border: 1px solid var(--border-subtle); border-radius: 10px; }
-.laboratory-settings-group:first-child { margin-top: 0; }
-.laboratory-group-heading { margin-bottom: 14px; }
-.extension-provider-settings { margin-top: 24px; border-top: 1px solid var(--border-subtle); padding-top: 16px; }
-.extension-provider-card { margin-top: 10px; padding: 12px; border: 1px solid var(--border-subtle); border-radius: 8px; }
-.extension-provider-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; padding-top: 8px; }
-.toggle-field { min-height: 42px; align-items: center; }
-.setting-toggle-row { display: flex; align-items: center; gap: 8px; min-height: 42px; }
-.card-footer { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--border-subtle); padding: 16px 0 0; margin-top: 8px; }
+.basic-view { min-width: 0; position: relative; }
+.settings-layout { display: grid; grid-template-columns: 11rem minmax(0, 960px); align-items: start; gap: 24px; }
+.compact { grid-template-columns: minmax(0, 1fr); }
+nav { display: grid; gap: 4px; }
+nav button { display: flex; align-items: center; gap: 12px; padding: 12px; min-height: 46px; text-align: start; background: transparent; border: none; border-radius: 8px; color: var(--text-primary); font: inherit; cursor: pointer; }
+nav button:hover, nav button[aria-current] { background: color-mix(in srgb, var(--q-primary) 10%, transparent); color: var(--q-primary); }
+nav button[aria-current] { font-weight: 600; }
+nav span { flex: 1; }
+.compact nav button { border-bottom: 1px solid var(--border-subtle); border-radius: 0; padding: 16px 0; }
+.editor { min-width: 0; container-type: inline-size; }
+header { margin-bottom: 20px; }
+h2 { font-size: 1.25rem; line-height: 1.5; font-weight: 600; margin: 0; }
+p, small, .basic-save span { color: var(--text-secondary); }
+p { margin: 4px 0 0; }
+small { display: block; margin-top: 5px; font-size: .8125rem; overflow-wrap: anywhere; }
+form { background: var(--surface); border: 1px solid var(--border-subtle); border-radius: 12px; }
+.block-section { padding: 20px; }
+.block-section + .block-section, .basic-save, .extras { border-top: 1px solid var(--border-subtle); }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { font-weight: 600; font-size: 1rem; padding: 0; }
+.setting-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.setting-field { min-width: 0; scroll-margin-block: 90px; }
+.wide, .setting-field:only-child { grid-column: 1 / -1; }
+.toggle-field, .basic-save .q-btn { min-height: 44px; }
+.extras, .basic-save { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; }
+.basic-save { position: sticky; bottom: 0; z-index: 2; background: var(--surface); border-radius: 0 0 12px 12px; }
+.basic-save span { margin-inline-end: auto; }
+@container (max-width: 560px) {
+  .setting-grid { grid-template-columns: minmax(0, 1fr); }
+  .block-section { padding: 16px 12px; }
+}
 .dialog-card { width: min(92vw, 800px); max-width: none; }
 .scraper-dialog { width: min(92vw, 720px); }
 .script-dialog { width: min(92vw, 800px); }
@@ -499,14 +559,14 @@ onMounted(loadData)
 .scraper-section { margin-bottom: 18px; }
 .scraper-title { font-weight: 600; margin-bottom: 8px; padding-left: 8px; border-left: 3px solid var(--q-primary); }
 .scraper-section :deep(.q-checkbox) { margin-right: 16px; min-width: 120px; }
-@media (max-width: 700px) {
-  .setting-grid { grid-template-columns: 1fr; gap: 10px; }
-  .laboratory-settings-group { margin-top: 12px; padding: 12px; }
-  .laboratory-settings-group:first-child { margin-top: 0; }
-  .laboratory-group-heading { margin-bottom: 10px; }
-  .extension-provider-fields { grid-template-columns: 1fr; gap: 10px; }
-  .card-footer { justify-content: stretch; }
-  .card-footer .q-btn { flex: 1; min-height: 44px; }
+@media (max-width: 599.98px) {
+  :global(body:has(.basic-view .basic-save) .app-bottom-nav) { display: none; }
+  form { margin-bottom: calc(76px + var(--safe-bottom)); }
+  .basic-save { position: fixed; inset: auto 0 0; border-radius: 0; padding: 8px 12px calc(8px + var(--safe-bottom)); }
+  .basic-save .q-btn { padding-inline: 10px; }
+  .editor { container-type: normal; }
+  .setting-grid { grid-template-columns: minmax(0, 1fr); }
+  .block-section { padding: 16px 12px; }
   .dialog-card { width: 100%; min-height: 100dvh; }
 }
 </style>
