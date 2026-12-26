@@ -65,7 +65,17 @@ async function run(work: () => Promise<void>) {
   try {
     await work()
   } catch (e) {
-    error.value = isAxiosError(e) ? e.response?.data?.message || '无法连接管理接口，请检查登录状态和站点地址' : '操作未完成，请刷新后核对状态'
+    if (!isAxiosError(e)) {
+      error.value = '操作未完成，请刷新后核对状态'
+    } else if (!e.response) {
+      error.value = '无法连接管理接口，请检查网络和站点地址'
+    } else {
+      const { status, data } = e.response
+      const hint = status === 404
+        ? '未找到 MCP 管理接口（404），请检查后端版本及反向代理路径'
+        : `MCP 管理请求失败（HTTP ${status}），请检查服务日志`
+      error.value = data?.message || hint
+    }
     if (editor.value) modal.error(error.value)
   } finally {
     busy.value = false

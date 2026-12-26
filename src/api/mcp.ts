@@ -43,7 +43,7 @@ export interface Report {
     last_success: number | null; since: number | null; available?: number; aired_missing?: number[]
   }>
 }
-const path = '/api/v1/mcp-admin/'
+const path = '/api/v1/mcp-admin'
 export const readService = async () => (await request.get<Service>(path)).data
 export async function manage<T = { secret?: string }>(csrf: string, action: string, data: Record<string, unknown> = {}) {
   return (await request.post<T>(path, { ...data, action }, { headers: { 'X-MCP-CSRF': csrf } })).data
