@@ -13,6 +13,9 @@ const error = ref('')
 const panel = ref('tokens')
 const name = ref('')
 const scopes = ref<string[]>([])
+const grantedTools = computed(() => Object.entries(service.value?.tools ?? {})
+  .filter(([, scope]) => scopes.value.includes(scope))
+  .map(([tool]) => tool))
 const lifetime = ref(30)
 const editing = ref<Token>()
 const editor = ref(false)
@@ -197,7 +200,12 @@ function switchPanel(value: string) {
             <fieldset><legend>令牌权限</legend>
               <q-checkbox v-for="(label, key) in service.scopes" :key="key" v-model="scopes" :val="key" :label="label" :disable="disabledScope(String(key))" />
               <p v-if="scopes.includes('subscriptions:add')" role="status">允许添加电影和多季剧集订阅，可能触发自动下载。不能修改或删除已有订阅。</p>
+              <p v-else-if="editing && !editing.scopes.includes('subscriptions:add')">如需添加订阅，请新建令牌并授予添加权限。</p>
               <p v-else>添加订阅需要先勾选查询和预览权限。</p>
+              <div v-if="service.tools" class="tool-list" aria-live="polite">
+                <p>所选权限允许调用 {{ grantedTools.length }} 个工具</p>
+                <code v-for="tool in grantedTools" :key="tool">{{ tool }}</code>
+              </div>
             </fieldset>
             <div class="actions"><q-btn v-close-popup flat label="取消" /><q-btn color="primary" type="submit" :label="editing ? '保存权限' : '创建令牌'" :disable="!scopes.length || !name.trim()" :loading="busy" /></div>
           </form>
@@ -220,7 +228,10 @@ function switchPanel(value: string) {
 .connection, section, .sheet { padding: clamp(16px, 3vw, 26px) }
 .sheet { width: min(460px, 94vw) }
 .sheet form, .sheet { display: grid; gap: 18px }
-fieldset { display: grid; margin: 0; padding: 8px; border: 1px solid var(--border-subtle); border-radius: 10px }
+.tool-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px }
+.tool-list p { width: 100% }
+.tool-list code { flex: none; max-width: 100%; background: var(--surface-muted); padding: 4px 6px; border-radius: 5px; overflow-wrap: anywhere }
+fieldset { min-width: 0; display: grid; margin: 0; padding: 8px; border: 1px solid var(--border-subtle); border-radius: 10px }
 .content { margin-top: 20px; overflow: hidden }
 h2 { margin: 0; font-size: 19px; font-weight: 600; line-height: 1.5 }
 p { margin: 5px 0 0; font-size: 14px; color: var(--text-secondary) }
