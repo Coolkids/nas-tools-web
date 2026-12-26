@@ -90,7 +90,7 @@ const SYSTEM_KEYS = [
 ]
 const MEDIA_KEYS = [
   'app.rmt_tmdbkey', 'app.tmdb_domain', 'app.rmt_match_mode', 'media.category',
-  'pt.rmt_mode', 'media.min_filesize', 'media.ignored_paths', 'media.ignored_files',
+  'pt.rmt_mode', 'media.min_filesize', 'media.attachment_patterns', 'media.ignored_paths', 'media.ignored_files',
   'pt.download_order', 'media.movie_name_format', 'media.tv_name_format',
   'media.filesize_cover', 'media.refresh_mediaserver', 'media.nfo_poster'
 ]
@@ -165,6 +165,7 @@ const MEDIA_FIELDS: SettingField[] = [
   { key: 'media.category', label: '二级分类策略', placeholder: 'default-category' },
   { key: 'pt.rmt_mode', label: '默认文件转移方式', kind: 'select', options: RMT_MODES },
   { key: 'media.min_filesize', label: '转移最小文件大小(MB)', placeholder: '200' },
+  { key: 'media.attachment_patterns', label: '转移附带文件', placeholder: '例如 (?i)\\.pdf$;^说明.*\\.txt$' },
   { key: 'media.ignored_paths', label: '文件路径转移忽略词', placeholder: '正则表达式，;分隔' },
   { key: 'media.ignored_files', label: '文件名转移忽略词', placeholder: '正则表达式，;分隔' },
   { key: 'pt.download_order', label: '下载优先规则', kind: 'select', options: SELECT_OPTIONS.downloadOrder },
@@ -211,6 +212,7 @@ const SETTING_DESCRIPTIONS: Record<string, string> = {
   'media.category': '按媒体类型或来源生成二级分类目录，留空使用默认策略。',
   'pt.rmt_mode': '未单独指定转移方式时，媒体文件默认采用的方式。',
   'media.min_filesize': '小于该大小的文件不会自动转移，单位为 MB。',
+  'media.attachment_patterns': '仅在文件管理中手动转移目录并指定 TMDB ID 时生效。用英文分号 ; 分隔多个正则表达式，按文件名匹配子目录在内的非媒体文件。忽略最小文件大小，统一放入媒体根目录，重名时自动编号。留空关闭。',
   'media.ignored_paths': '路径中匹配这些规则的文件不会参与转移，多个规则用分号分隔。',
   'media.ignored_files': '文件名匹配这些规则的文件不会参与转移，多个规则用分号分隔。',
   'pt.download_order': '同一媒体有多个候选资源时，用于决定优先下载的规则。',
