@@ -215,12 +215,27 @@ async function reIdentify(rows: TransferHistoryItem[]) {
   }
 }
 
-async function remove(flag: 'del_source' | 'del_dest' | 'del_all', rows: TransferHistoryItem[]) {
+async function remove(flag: 'del_source' | 'del_dest' | 'del_all' | 'record_only', rows: TransferHistoryItem[]) {
   const removable = rows.filter((row) => !isMoveType(row))
   if (!removable.length) { modal.warning('移动类型只能恢复，不能删除'); return }
-  const label = flag === 'del_all' ? '源文件及媒体库' : flag === 'del_source' ? '源' : '媒体库'
-  const name = removable.map((row) => `${row.TITLE} (${row.YEAR}) ${row.SEASON_EPISODE || ''}`).join('、')
-  if (!await modal.confirm(`${name} 对应${label}文件将被同步删除，是否确认？`, '删除转移记录')) return
+  const onlyRecord = flag === 'record_only'
+  const paths: string[] = []
+  for (const row of removable) {
+    if (flag === 'del_source' || flag === 'del_all') {
+      if (!row.SOURCE_PATH || !row.SOURCE_FILENAME) return modal.warning('来源路径不完整，可选择仅清除记录')
+      paths.push(row.SOURCE_PATH + '/' + row.SOURCE_FILENAME)
+    }
+    if (flag === 'del_dest' || flag === 'del_all') {
+      if (!row.DEST_PATH || !row.DEST_FILENAME) return modal.warning('媒体库路径不完整，可选择仅清除记录')
+      paths.push(row.DEST_PATH + '/' + row.DEST_FILENAME)
+    }
+  }
+  const title = onlyRecord ? '仅清除转移记录' : `删除 ${paths.length} 个媒体文件`
+  const message = onlyRecord
+    ? `清除 ${removable.length} 条记录，保留所有文件和目录。`
+    : `将永久删除以下文件并清除对应记录，保留附件和目录。
+${paths.join('、 ')}`
+  if (!await modal.confirm(message, title, title)) return
   actionBusy.value = true
   try {
     const response = await deleteHistory(flag, removable.map((row) => row.ID))
@@ -228,7 +243,14 @@ async function remove(flag: 'del_source' | 'del_dest' | 'del_all', rows: Transfe
       modal.success('删除成功')
       selected.value = []
       await reloadAfterAction()
-    } else modal.error(response.msg || '删除失败')
+    } else {
+      modal.error(response.msg || '删除失败')
+      if (response.results) {
+        const failed = new Set(response.results.filter(item => !item.ok).map(item => String(item.id)))
+        await reloadAfterAction()
+        selected.value = removable.filter(row => failed.has(String(row.ID)))
+      }
+    }
   } catch (error) {
     modal.error(error instanceof Error ? error.message : '删除失败')
   } finally {
@@ -281,7 +303,7 @@ async function batchRestore(rows: TransferHistoryItem[]) {
             <q-list>
               <q-item clickable v-close-popup @click="remove('del_source', selected)"><q-item-section>删除源文件</q-item-section></q-item>
               <q-item clickable v-close-popup @click="remove('del_dest', selected)"><q-item-section>删除媒体库文件</q-item-section></q-item>
-              <q-item clickable v-close-popup @click="remove('del_all', selected)"><q-item-section>删除源及媒体库文件</q-item-section></q-item>
+              <q-item clickable v-close-popup @click="remove('del_all', selected)"><q-item-section>删除源及媒体库文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('record_only', selected)"><q-item-section>仅清除记录</q-item-section></q-item>
             </q-list>
           </q-btn-dropdown>
         </div>
@@ -294,7 +316,7 @@ async function batchRestore(rows: TransferHistoryItem[]) {
             <q-list>
               <q-item clickable v-close-popup @click="remove('del_source', selected)"><q-item-section>删除源文件</q-item-section></q-item>
               <q-item clickable v-close-popup @click="remove('del_dest', selected)"><q-item-section>删除媒体库文件</q-item-section></q-item>
-              <q-item clickable v-close-popup @click="remove('del_all', selected)"><q-item-section>删除源及媒体库文件</q-item-section></q-item>
+              <q-item clickable v-close-popup @click="remove('del_all', selected)"><q-item-section>删除源及媒体库文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('record_only', selected)"><q-item-section>仅清除记录</q-item-section></q-item>
             </q-list>
           </q-btn-dropdown>
         </template>
@@ -320,7 +342,7 @@ async function batchRestore(rows: TransferHistoryItem[]) {
         <template #body-cell-media="slotProps"><q-td :props="slotProps"><div class="media-cell"><q-img v-if="posterUrl(slotProps.row)" :src="posterUrl(slotProps.row)" fit="cover" class="poster" @click="openPreview(slotProps.row)"><template #error><div class="poster-placeholder"><q-icon name="movie" /></div></template></q-img><div v-else class="poster poster-placeholder"><q-icon :name="slotProps.row.TYPE === '电影' ? 'movie' : 'tv'" /></div><div class="media-info"><a v-if="slotProps.row.TMDBID" :href="tmdbUrl(slotProps.row)" target="_blank" rel="noreferrer" class="media-title">{{ slotProps.row.TITLE }} ({{ slotProps.row.YEAR }})</a><div v-else class="media-title">{{ slotProps.row.TITLE }} ({{ slotProps.row.YEAR }})</div><div v-if="slotProps.row.SEASON_EPISODE" class="text-caption text-warning">{{ slotProps.row.SEASON_EPISODE }}</div><div v-if="slotProps.row.CATEGORY" class="text-caption text-secondary">类别：{{ slotProps.row.CATEGORY }}</div></div></div></q-td></template>
         <template #body-cell-file="slotProps"><q-td :props="slotProps"><div class="file-line" :title="slotProps.row.SOURCE_FILENAME || '—'">{{ slotProps.row.SOURCE_FILENAME || '—' }}<q-tooltip v-if="slotProps.row.SOURCE_FILENAME">{{ slotProps.row.SOURCE_FILENAME }}</q-tooltip></div><div v-if="slotProps.row.DEST_PATH || slotProps.row.DEST_FILENAME" class="file-line text-positive" :title="slotProps.row.DEST_FILENAME || slotProps.row.DEST_PATH"><span class="text-secondary">› </span><span class="dest-link" @click="goToFileManager(slotProps.row.DEST_PATH)">{{ slotProps.row.DEST_FILENAME || slotProps.row.DEST_PATH }}</span><q-tooltip>{{ slotProps.row.DEST_FILENAME || slotProps.row.DEST_PATH }}</q-tooltip></div></q-td></template>
         <template #body-cell-time="slotProps"><q-td :props="slotProps"><div class="time-cell"><span>{{ slotProps.row.DATE }}</span><span class="text-caption text-secondary">来自：{{ slotProps.row.SOURCE || '—' }}</span><span class="text-caption text-secondary">方式：{{ slotProps.row.SYNC_MODE || slotProps.row.MODE || '—' }}</span></div></q-td></template>
-        <template #body-cell-actions="slotProps"><q-td :props="slotProps"><q-btn v-if="isMoveType(slotProps.row)" flat dense color="primary" icon="restore" label="恢复" @click="restore(slotProps.row)" /><q-btn-dropdown v-else flat dense color="primary" label="更多"><q-list><q-item clickable v-close-popup @click="reIdentify([slotProps.row])"><q-item-section>重新识别</q-item-section></q-item><q-item clickable v-close-popup @click="remove('del_source', [slotProps.row])"><q-item-section>删除源文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('del_dest', [slotProps.row])"><q-item-section>删除媒体库文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('del_all', [slotProps.row])"><q-item-section>删除源及媒体库文件</q-item-section></q-item></q-list></q-btn-dropdown></q-td></template>
+        <template #body-cell-actions="slotProps"><q-td :props="slotProps"><q-btn v-if="isMoveType(slotProps.row)" flat dense color="primary" icon="restore" label="恢复" @click="restore(slotProps.row)" /><q-btn-dropdown v-else flat dense color="primary" label="更多"><q-list><q-item clickable v-close-popup @click="reIdentify([slotProps.row])"><q-item-section>重新识别</q-item-section></q-item><q-item clickable v-close-popup @click="remove('del_source', [slotProps.row])"><q-item-section>删除源文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('del_dest', [slotProps.row])"><q-item-section>删除媒体库文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('del_all', [slotProps.row])"><q-item-section>删除源及媒体库文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('record_only', [slotProps.row])"><q-item-section>仅清除记录</q-item-section></q-item></q-list></q-btn-dropdown></q-td></template>
       </q-table>
 
       <div v-else class="mobile-history-list">
@@ -347,7 +369,7 @@ async function batchRestore(rows: TransferHistoryItem[]) {
             <q-separator />
             <q-card-actions align="right" class="history-item-actions">
               <q-btn v-if="isMoveType(row)" dense flat color="primary" icon="restore" label="恢复" @click="restore(row)" />
-              <template v-else><q-btn dense flat color="primary" icon="manage_search" label="识别" @click="reIdentify([row])" /><q-btn-dropdown dense flat color="negative" icon="delete" dropdown-icon="expand_more" aria-label="删除"><q-list><q-item clickable v-close-popup @click="remove('del_source', [row])"><q-item-section>删除源文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('del_dest', [row])"><q-item-section>删除媒体库文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('del_all', [row])"><q-item-section>删除源及媒体库文件</q-item-section></q-item></q-list></q-btn-dropdown></template>
+              <template v-else><q-btn dense flat color="primary" icon="manage_search" label="识别" @click="reIdentify([row])" /><q-btn-dropdown dense flat color="negative" icon="delete" dropdown-icon="expand_more" aria-label="删除"><q-list><q-item clickable v-close-popup @click="remove('del_source', [row])"><q-item-section>删除源文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('del_dest', [row])"><q-item-section>删除媒体库文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('del_all', [row])"><q-item-section>删除源及媒体库文件</q-item-section></q-item><q-item clickable v-close-popup @click="remove('record_only', [row])"><q-item-section>仅清除记录</q-item-section></q-item></q-list></q-btn-dropdown></template>
             </q-card-actions>
           </q-card>
           <template #loading><div class="mobile-list-loading"><q-spinner-dots color="primary" size="24px" /><span>加载下一页…</span></div></template>

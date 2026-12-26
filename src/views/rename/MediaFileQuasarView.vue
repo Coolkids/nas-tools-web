@@ -449,7 +449,7 @@ async function doRename() {
 }
 
 async function deleteFile(f: FileItem) {
-  const ok = await modal.confirm('是否确认删除文件 ' + f.name + '？注意：没有其它媒体文件的目录也将被删除。', '删除文件')
+  const ok = await modal.confirm('将永久删除 ' + f.path + '。其他文件和目录将保留。', '删除文件', '删除文件')
   if (!ok) return
   const res = await doAction<{ code: number; msg?: string }>('delete_files', { files: [f.path] })
   if (res.code === 0) {
@@ -874,13 +874,21 @@ function invertHardlinkSelect() {
 async function deleteSelectedHardlinks() {
   const selected = Array.from(hardlinkSelected.value)
   if (selected.length === 0) return modal.warning('没有硬链接文件被选中')
-  const ok = await modal.confirm(`即将删除 ${selected.length} 个选中的硬链接文件。没有其他媒体文件的目录也可能被删除，是否确认？`, '删除硬链接')
+  const ok = await modal.confirm(`仅删除以下 ${selected.length} 个链接，保留其他文件和目录。
+${selected.join('、 ')}`, '删除硬链接', '删除所选链接')
   if (!ok) return
-  const res = await doAction<{ code: number; msg?: string }>('delete_files', { files: selected })
+  const res = await doAction<{ code: number; msg?: string; results?: Array<{ path: string; ok: boolean }> }>('delete_files', { files: selected })
   if (res.code === 0) {
     modal.success('删除成功')
     hardlinkVisible.value = false
   } else {
+    if (res.results) {
+      const removed = new Set(res.results.filter(item => item.ok).map(item => item.path))
+      for (const [key, links] of Object.entries(hardlinkResults.value)) {
+        hardlinkResults.value[key] = links.filter(link => !removed.has(link.file))
+      }
+      hardlinkSelected.value = new Set(selected.filter(path => !removed.has(path)))
+    }
     modal.error(res.msg || '删除失败')
   }
 }
@@ -1111,6 +1119,11 @@ async function deleteSelectedHardlinks() {
               <template #append><q-btn flat dense color="primary" label="查询" type="button" @click="searchTmdb" /></template>
             </q-input>
             <q-select v-if="transferType !== 'MOV'" v-model="transferSeason" outlined dense label="季" :options="seasonOptions" emit-value map-options />
+            <q-banner dense rounded class="q-mb-md" role="status">
+              手动整理可能替换媒体库中已有的同名影片。
+              <span v-if="['move', 'rclone', 'rustfs'].includes(transferSyncmod)">成功移动后源文件不再保留。</span>
+              <span v-if="transferTmdb.trim()">转移目录时，符合附带规则的文件也会按所选方式转移，重名自动编号。</span>
+            </q-banner>
             <q-expansion-item icon="tune" label="高级选项" class="transfer-advanced">
               <div class="advanced-fields">
                 <q-input v-model="transferMinFilesize" outlined label="最小文件大小（MB）" hint="留空使用默认值，填 0 则不按大小筛选" />

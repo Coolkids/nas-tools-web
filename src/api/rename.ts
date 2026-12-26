@@ -76,9 +76,9 @@ export function getTransferHistory(
 }
 
 export function deleteHistory(
-  flag: 'del_source' | 'del_dest' | 'del_all',
+  flag: 'del_source' | 'del_dest' | 'del_all' | 'record_only',
   logids: Array<number | string>
-): Promise<{ code: number; msg?: string }> {
+): Promise<{ code: number; msg?: string; results?: Array<{ id: number | string; ok: boolean; message: string }> }> {
   return doAction('delete_history', { flag, logids })
 }
 

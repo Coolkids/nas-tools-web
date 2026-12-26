@@ -175,6 +175,12 @@ const routes: RouteRecordRaw[] = [
 
   // 系统设置
   {
+    path: '/mcp-management',
+    name: 'mcpManagement',
+    component: () => import('@/views/setting/McpManagement.vue'),
+    meta: { title: 'MCP 管理' }
+  },
+  {
     path: '/basic',
     name: 'basic',
     component: () => import('@/views/setting/BasicQuasarView.vue'),

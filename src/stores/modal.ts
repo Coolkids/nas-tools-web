@@ -71,7 +71,7 @@ export const useModalStore = defineStore('modal', {
     info(message: string) {
       Notify.create({ type: 'info', message, position: 'top-right', timeout: 3200 })
     },
-    confirm(message: string, title = '确认操作'): Promise<boolean> {
+    confirm(message: string, title = '确认操作', destructiveLabel?: string): Promise<boolean> {
       return new Promise((resolve) => {
         let settled = false
         const finish = (value: boolean) => {
@@ -82,7 +82,7 @@ export const useModalStore = defineStore('modal', {
         Dialog.create({
           title,
           message,
-          ok: { label: '确定', color: 'primary', unelevated: true },
+          ok: { label: destructiveLabel || '确定', color: destructiveLabel ? 'negative' : 'primary', unelevated: true },
           cancel: { label: '取消', flat: true },
           focus: 'cancel'
         }).onOk(() => finish(true)).onCancel(() => finish(false)).onDismiss(() => finish(false))

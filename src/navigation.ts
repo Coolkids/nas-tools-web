@@ -49,6 +49,7 @@ export const navigationGroups: NavigationGroup[] = [
   {
     label: '设置', icon: 'settings', items: [
       { label: '基础设置', icon: 'tune', to: '/basic' },
+      { label: 'MCP 管理', icon: 'hub', to: '/mcp-management' },
       { label: '媒体识别记录', icon: 'fact_check', to: '/recognition' },
       { label: '自定义识别词', icon: 'spellcheck', to: '/customwords' },
       { label: '下载器', icon: 'cloud_download', to: '/downloader' },
