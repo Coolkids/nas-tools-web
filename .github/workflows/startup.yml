@@ -1,0 +1,48 @@
+name: 前端启动校验
+
+on:
+  pull_request:
+    paths:
+      - package.json
+      - package-lock.json
+      - .github/workflows/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - run: npm ci
+      - name: 类型检查并构建生产包
+        run: npm run build
+      - name: 安装 Chromium
+        run: npx playwright install --with-deps chromium
+      - name: 启动预览并确认登录页渲染
+        shell: bash
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:4173/ -o /dev/null
+          node --input-type=module <<'JS'
+          import { chromium } from '@playwright/test'
+          const browser = await chromium.launch()
+          try {
+            const page = await browser.newPage()
+            page.on('pageerror', error => console.error(error))
+            await page.goto('http://127.0.0.1:4173/login', { waitUntil: 'domcontentloaded' })
+            await page.locator('input[type="password"]').first().waitFor({ state: 'visible' })
+          } finally {
+            await browser.close()
+          }
+          JS
