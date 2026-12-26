@@ -1,0 +1,101 @@
+name: 前端版本打标签并发布 Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    if: github.event.created == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+
+      - name: 逐个创建版本标签、构建并发布
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read_version() {
+            git show "$1:package.json" | jq -er '.version | strings | select(length > 0)'
+          }
+
+          # 沿主线逐个比较，避免一次推送多个提交时把标签打在后续提交上。
+          commits=$(git rev-list --first-parent --reverse "$BEFORE..$GITHUB_SHA" -- package.json)
+          for commit in $commits; do
+            previous=$(read_version "$commit^1")
+            version=$(read_version "$commit")
+            if [[ "$version" == "$previous" ]]; then
+              continue
+            fi
+
+            if [[ ! "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+              echo "::error::package.json 版本号格式无效"
+              exit 1
+            fi
+            ref="refs/tags/v$version"
+            git check-ref-format "$ref"
+            if git show-ref --verify --quiet "$ref"; then
+              if [[ "$(git rev-parse "$ref^{commit}")" != "$commit" ]]; then
+                echo "::error::标签 v$version 已指向其他提交，无法重复使用"
+                exit 1
+              fi
+              # 允许在打标签后构建失败时重新运行工作流。
+              if gh release view "v$version" >/dev/null 2>&1; then
+                continue
+              fi
+            else
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$commit"
+              git tag "v$version" "$commit"
+            fi
+
+            # 独立检出标签对应的源码，避免混入后续提交或其他版本的构建产物。
+            work="$RUNNER_TEMP/$commit"
+            archive="$RUNNER_TEMP/nas-tools-web-v$version.zip"
+            git worktree add --detach "$work" "$commit"
+            (
+              unset GH_TOKEN
+              cd "$work"
+              npm ci
+              npm run build
+              cd dist
+              test -s index.html
+              zip -qr "$archive" .
+            )
+            git worktree remove --force "$work"
+
+            # 从父提交开始查找上一个版本，包含区间内合并进来的提交。
+            range="$commit"
+            if base=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$commit^1" 2>/dev/null); then
+              range="$base..$commit"
+            fi
+            notes="$RUNNER_TEMP/release.md"
+            {
+              echo '## 更新日志'
+              echo
+              git log --reverse --format='- %s (%h)%n%w(0,2,2)%b' "$range" > "$RUNNER_TEMP/commits.md"
+              python3 -c '
+          import sys
+          text = sys.stdin.read(30001)
+          print(text[:30000])
+          if len(text) > 30000:
+              print("\n其余提交内容已省略。")
+          ' < "$RUNNER_TEMP/commits.md"
+              if [[ "$range" != "$commit" ]]; then
+                echo
+                echo "[查看完整变更]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$base...v$version)"
+              fi
+            } > "$notes"
+
+            gh release create "v$version" "$archive" --verify-tag --title "v$version" --notes-file "$notes"
+          done
