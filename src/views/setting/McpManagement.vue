@@ -27,7 +27,9 @@ const editing = ref<Token>()
 const modeNames: Record<string, string> = {
   MOVE: '移动', LINK: '硬链接', SOFTLINK: '软链接', COPY: '复制', QUARANTINE: '移入隔离区', RESTORE: '恢复',
 }
-const batchStates: Record<string, string> = { waiting: '待批准', approved: '已批准，等待调用', running: '执行中' }
+const batchStates: Record<string, string> = { waiting: '待批准', approved: '已批准，等待调用', running: '执行中',
+  pausing: '正在暂停', paused: '已暂停', cancelling: '正在取消', cancelled: '已取消', done: '已完成',
+  stopped: '已停止，请核对', uncertain: '结果不明', queued: '待执行', applying: '执行中', failed: '失败' }
 const approval = ref<HTMLDialogElement>()
 const selectedBatch = ref<Batch>()
 function confirmBatch(batch: Batch) {
@@ -186,21 +188,23 @@ function switchPanel(value: string) {
         </section>
         <section v-else-if="panel === 'batches'">
           <div class="line"><h2>整理审批</h2><q-btn flat label="刷新批次" :disable="busy" @click="run(load)" /></div>
-          <p v-if="!service.batches?.length">没有待处理的整理批次。</p>
+          <p v-if="!service.batches?.length">暂无整理批次。</p>
+          <p v-else>显示最近 20 批，优先显示待处理批次。每批独立授权。暂停后请重新批准，由原令牌继续调用。</p>
           <article v-for="batch in service.batches" :key="batch.id" class="batch">
             <div class="line">
               <strong>{{ batchStates[batch.state] }} · {{ batch.items.length }} 项 · {{ (batch.items.reduce((n, i) => n + i.size, 0) / 1073741824).toFixed(2) }} GiB</strong>
               <span>{{ service.tokens.find(t => t.id === batch.owner)?.name }} · {{ batch.owner.slice(0, 8) }}</span>
             </div>
-            <p>批次 {{ batch.id }} · 清单版本 {{ batch.version }}</p>
+            <p>批次 {{ batch.id }} · 清单版本 {{ batch.version }} · 已完成 {{ batch.items.filter(i => i.state === 'done').length }} 项</p>
             <div v-for="item in batch.items" :key="item.file" class="item">
               <strong>{{ modeNames[item.mode] }}</strong>
               <div><bdi>{{ item.source }}</bdi><p>至 <bdi>{{ item.target }}</bdi></p></div>
-              <span>{{ item.size.toLocaleString() }} 字节</span>
+              <div>{{ item.size.toLocaleString() }} 字节<p>{{ batchStates[item.state] }} {{ item.message }}</p></div>
             </div>
             <div class="actions">
-              <q-btn v-if="batch.state === 'waiting'" color="primary" label="核准本批" :disable="busy" @click="confirmBatch(batch)" />
-              <q-btn flat color="negative" label="取消后续操作" :disable="busy" @click="update('cancel_batch', { id: batch.id })" />
+              <q-btn v-if="['waiting', 'paused'].includes(batch.state)" color="primary" :label="batch.state === 'paused' ? '批准续跑' : '核准本批'" :disable="busy" @click="confirmBatch(batch)" />
+              <q-btn v-if="batch.state === 'running'" flat color="primary" label="暂停本批" :disable="busy" @click="update('pause_batch', { id: batch.id })" />
+              <q-btn v-if="['running', 'paused', 'waiting', 'approved'].includes(batch.state)" flat color="negative" label="取消后续操作" :disable="busy" @click="update('cancel_batch', { id: batch.id })" />
             </div>
           </article>
           <dialog ref="approval" aria-labelledby="approval-title" class="sheet approval">
