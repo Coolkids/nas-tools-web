@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import PageHeader from '@/components/PageHeader.vue'
 import { useModalStore } from '@/stores/modal'
-import { manage, readService, type Report, type Service, type Token } from '@/api/mcp'
+import { manage, readService, type Batch, type Report, type Service, type Token } from '@/api/mcp'
 
 const modal = useModalStore()
 const service = ref<Service>()
@@ -24,6 +24,20 @@ const grantedTools = computed(() => Object.entries(service.value?.tools ?? {})
   .map(([tool]) => tool))
 const lifetime = ref(30)
 const editing = ref<Token>()
+const modeNames: Record<string, string> = {
+  MOVE: '移动', LINK: '硬链接', SOFTLINK: '软链接', COPY: '复制', QUARANTINE: '移入隔离区', RESTORE: '恢复',
+}
+const batchStates: Record<string, string> = { waiting: '待批准', approved: '已批准，等待调用', running: '执行中' }
+const approval = ref<HTMLDialogElement>()
+const selectedBatch = ref<Batch>()
+function confirmBatch(batch: Batch) {
+  selectedBatch.value = batch
+  approval.value?.showModal()
+}
+function approve() {
+  approval.value?.close()
+  if (selectedBatch.value) void update('approve_batch', { id: selectedBatch.value.id })
+}
 const editor = ref(false)
 const secret = ref('')
 const secretVisible = ref(false)
@@ -93,6 +107,9 @@ function update(action: string, data: Record<string, unknown> = {}) {
 }
 function disabledScope(key: string) {
   if (editing.value && !editing.value.scopes.includes(key)) return true
+  if (key === 'organize:attachments') return !scopes.value.includes('organize:write')
+  if (key === 'organize:write') return !scopes.value.includes('organize:preview') || scopes.value.includes('organize:attachments')
+  if (key === 'organize:preview') return scopes.value.includes('organize:write')
   if (key === 'subscriptions:add') return !scopes.value.includes('subscriptions:read')
   return key === 'subscriptions:read' && scopes.value.includes('subscriptions:add')
 }
@@ -167,6 +184,34 @@ function switchPanel(value: string) {
             </div>
           </article>
         </section>
+        <section v-else-if="panel === 'batches'">
+          <div class="line"><h2>整理审批</h2><q-btn flat label="刷新批次" :disable="busy" @click="run(load)" /></div>
+          <p v-if="!service.batches?.length">没有待处理的整理批次。</p>
+          <article v-for="batch in service.batches" :key="batch.id" class="batch">
+            <div class="line">
+              <strong>{{ batchStates[batch.state] }} · {{ batch.items.length }} 项 · {{ (batch.items.reduce((n, i) => n + i.size, 0) / 1073741824).toFixed(2) }} GiB</strong>
+              <span>{{ service.tokens.find(t => t.id === batch.owner)?.name }} · {{ batch.owner.slice(0, 8) }}</span>
+            </div>
+            <p>批次 {{ batch.id }} · 清单版本 {{ batch.version }}</p>
+            <div v-for="item in batch.items" :key="item.file" class="item">
+              <strong>{{ modeNames[item.mode] }}</strong>
+              <div><bdi>{{ item.source }}</bdi><p>至 <bdi>{{ item.target }}</bdi></p></div>
+              <span>{{ item.size.toLocaleString() }} 字节</span>
+            </div>
+            <div class="actions">
+              <q-btn v-if="batch.state === 'waiting'" color="primary" label="核准本批" :disable="busy" @click="confirmBatch(batch)" />
+              <q-btn flat color="negative" label="取消后续操作" :disable="busy" @click="update('cancel_batch', { id: batch.id })" />
+            </div>
+          </article>
+          <dialog ref="approval" aria-labelledby="approval-title" class="sheet approval">
+            <h2 id="approval-title">批准这 {{ selectedBatch?.items.length }} 项操作？</h2>
+            <p>批次 {{ selectedBatch?.id }}。批准后，原令牌可在一小时内启动本批。移动后文件将离开原位置，取消不会撤销已完成项。</p>
+            <div class="actions">
+              <q-btn autofocus flat label="返回核对" @click="approval?.close()" />
+              <q-btn color="primary" label="批准本批" @click="approve" />
+            </div>
+          </dialog>
+        </section>
         <section v-else-if="panel === 'roots'">
           <h2>来源目录授权</h2>
           <p>仅向指定令牌开放该目录及其子目录。轮换令牌后需重新授权。请填写 NAS-Tools 容器内路径。</p>
@@ -230,6 +275,7 @@ function switchPanel(value: string) {
               <p v-if="scopes.includes('subscriptions:add')" role="status">允许添加电影和多季剧集订阅，可能触发自动下载。不能修改或删除已有订阅。</p>
               <p v-else-if="editing && !editing.scopes.includes('subscriptions:add')">如需添加订阅，请新建令牌并授予添加权限。</p>
               <p v-else>添加订阅需要先勾选查询和预览权限。</p>
+              <p v-if="scopes.includes('organize:write')">仅可执行网页已批准的清单。附件操作需单独勾选并逐项批准。</p>
               <div v-if="service.tools" class="tool-list" aria-live="polite">
                 <p>所选权限允许调用 {{ grantedTools.length }} 个工具</p>
                 <code v-for="tool in grantedTools" :key="tool">{{ tool }}</code>
@@ -256,6 +302,10 @@ function switchPanel(value: string) {
 .connection, section, .sheet { padding: clamp(16px, 3vw, 26px) }
 .sheet { width: min(460px, 94vw) }
 .sheet form, .sheet { display: grid; gap: 18px }
+.batch { padding-block: 20px; border-top: 1px solid var(--border-subtle) }
+.approval:not([open]) { display: none }
+.approval { padding: 24px; margin: auto }
+.approval::backdrop { background: rgb(0 0 0 / 45%) }
 .root-form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); margin-block: 20px }
 .tool-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px }
 .tool-list p { width: 100% }

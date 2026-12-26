@@ -9,7 +9,17 @@ export interface Token {
   revoked: number | null
   scopes: string[]
 }
+export interface Batch {
+  id: string
+  owner: string
+  plan: string
+  version: number
+  state: string
+  scope: string
+  items: Array<{ file: string; source: string; target: string; mode: string; size: number; state: string; message?: string }>
+}
 export interface Service {
+  batches?: Batch[]
   csrf: string
   enabled: boolean
   running: boolean
