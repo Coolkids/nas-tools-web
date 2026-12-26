@@ -17,6 +17,7 @@ export interface Service {
   current: string
   scopes: Record<string, string>
   tools?: Record<string, string>
+  roots?: Array<{ id: string; label: string; path: string; owner: string }>
   tokens: Token[]
   logs: Array<{ id: string; token: string | null; time: number; action: string; result: string }>
 }

@@ -10,6 +10,12 @@ const service = ref<Service>()
 const report = ref<Report>()
 const busy = ref(false)
 const error = ref('')
+const owner = ref('')
+const rootLabel = ref('')
+const rootPath = ref('')
+const previewTokens = computed(() => (service.value?.tokens ?? [])
+  .filter(t => valid(t) && t.scopes.includes('organize:preview'))
+  .map(t => ({ label: t.name + ' · ' + t.id.slice(0, 8), value: t.id })))
 const panel = ref('tokens')
 const name = ref('')
 const scopes = ref<string[]>([])
@@ -72,6 +78,10 @@ function edit(token?: Token) {
 function update(action: string, data: Record<string, unknown> = {}) {
   return run(async () => {
     const result = await manage(service.value!.csrf, action, data)
+    if (action === 'grant_root') {
+      rootPath.value = ''
+      rootLabel.value = ''
+    }
     editor.value = false
     if (result.secret) {
       secret.value = result.secret
@@ -139,7 +149,8 @@ function switchPanel(value: string) {
       </section>
       <div class="card content">
         <q-tabs :model-value="panel" align="left" active-color="primary" indicator-color="primary" :breakpoint="0" @update:model-value="switchPanel">
-          <q-tab :disable="busy" name="tokens" label="访问令牌" /><q-tab :disable="busy" name="report" label="订阅检查" /><q-tab :disable="busy" name="logs" label="调用记录" />
+          <q-tab :disable="busy" name="tokens" label="访问令牌" /><q-tab v-if="service.roots" :disable="busy" name="roots" label="整理目录" />
+          <q-tab :disable="busy" name="report" label="订阅检查" /><q-tab :disable="busy" name="logs" label="调用记录" />
         </q-tabs>
         <q-separator />
         <section v-if="panel === 'tokens'">
@@ -154,6 +165,23 @@ function switchPanel(value: string) {
               <q-btn flat color="primary" label="轮换" :disable="busy" @click="change(token, true)" />
               <q-btn flat color="negative" label="撤销" :disable="busy" @click="change(token, false)" />
             </div>
+          </article>
+        </section>
+        <section v-else-if="panel === 'roots'">
+          <h2>来源目录授权</h2>
+          <p>仅向指定令牌开放该目录及其子目录。轮换令牌后需重新授权。请填写 NAS-Tools 容器内路径。</p>
+          <form v-if="previewTokens.length" class="root-form"
+                @submit.prevent="update('grant_root', { owner, label: rootLabel.trim(), path: rootPath.trim() })">
+            <q-select v-model="owner" outlined emit-value map-options label="预览令牌" :options="previewTokens" />
+            <q-input v-model="rootLabel" outlined required maxlength="60" label="目录名称" placeholder="待整理电影" />
+            <q-input v-model="rootPath" outlined required label="容器路径" placeholder="/downloads/movies" />
+            <q-btn type="submit" color="primary" label="授权目录" :disable="!owner || busy" />
+          </form>
+          <p v-else>请先创建具有整理预览权限的令牌。</p>
+          <article v-for="root in service.roots" :key="root.id" class="item">
+            <strong>{{ root.label }}</strong>
+            <div>{{ root.path }}<p>{{ previewTokens.find(t => t.value === root.owner)?.label ?? '令牌已失效或权限已移除' }}</p></div>
+            <q-btn flat color="negative" label="取消授权" :disable="busy" @click="update('revoke_root', { id: root.id })" />
           </article>
         </section>
         <section v-else-if="panel === 'report'">
@@ -228,6 +256,7 @@ function switchPanel(value: string) {
 .connection, section, .sheet { padding: clamp(16px, 3vw, 26px) }
 .sheet { width: min(460px, 94vw) }
 .sheet form, .sheet { display: grid; gap: 18px }
+.root-form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); margin-block: 20px }
 .tool-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px }
 .tool-list p { width: 100% }
 .tool-list code { flex: none; max-width: 100%; background: var(--surface-muted); padding: 4px 6px; border-radius: 5px; overflow-wrap: anywhere }
