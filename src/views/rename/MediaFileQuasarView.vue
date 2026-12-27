@@ -484,23 +484,6 @@ async function deleteFile(f: FileItem) {
   }
 }
 
-const subtitleLoading = reactive<Record<string, boolean>>({})
-
-async function downloadSubtitle(f: FileItem) {
-  if (subtitleLoading[f.path]) return
-  subtitleLoading[f.path] = true
-  try {
-    const res = await doAction<{ code: number; msg?: string }>('download_subtitle', { path: f.path, name: f.name })
-    if (res.code !== 0) throw new Error(res.msg || '下载字幕失败')
-    modal.success(res.msg || '字幕已下载')
-    if (getParentDir(f.path) === currentDir.value) void load()
-  } catch (error) {
-    modal.error(error instanceof Error ? error.message : '下载字幕失败')
-  } finally {
-    delete subtitleLoading[f.path]
-  }
-}
-
 const nameTestLoading = ref<Record<string, boolean>>({})
 const nameTestResults = reactive<Record<string, NameTestData | NameTestError>>({})
 const nameTestRequests = reactive<Record<string, number>>({})
@@ -1017,12 +1000,9 @@ ${selected.join('、 ')}`, '删除硬链接', '删除所选链接')
                 </span>
               </button>
               <span v-if="row.size" class="file-size">{{ row.size }}</span>
-              <span v-if="subtitleLoading[row.path]" class="muted" role="status">正在下载字幕…</span>
               <div class="file-ops">
                 <q-btn flat color="primary" icon="handyman" label="识别" :loading="nameTestLoading[row.path]" @click="doNameTest(row)" />
                 <q-btn flat color="primary" icon="upload" label="转移" class="wide-file-action" @click="openTransfer(row)" />
-                <q-btn flat color="primary" icon="subtitles" label="字幕" class="wide-file-action"
-                  :loading="subtitleLoading[row.path]" @click="downloadSubtitle(row)" />
                 <q-btn flat color="primary" icon="link" label="硬链接" class="wide-file-action" @click="openHardlink(row)" />
                 <q-btn flat color="primary" icon="edit" label="重命名" class="wide-file-action" @click="openRename(row)" />
                 <q-btn flat round icon="more_horiz" :aria-label="`更多操作：${row.name}`">
@@ -1030,9 +1010,6 @@ ${selected.join('、 ')}`, '删除硬链接', '删除所选链接')
                     <q-list class="file-menu" aria-label="文件操作">
                       <q-item-label header>{{ row.name }}</q-item-label>
                       <q-item clickable v-close-popup @click="openTransfer(row)"><q-item-section>转移</q-item-section></q-item>
-                      <q-item clickable v-close-popup :disable="subtitleLoading[row.path]" @click="downloadSubtitle(row)">
-                        <q-item-section>{{ subtitleLoading[row.path] ? '正在下载字幕…' : '下载字幕' }}</q-item-section>
-                      </q-item>
                       <q-item clickable v-close-popup @click="openHardlink(row)"><q-item-section>查询硬链接</q-item-section></q-item>
                       <q-item clickable v-close-popup @click="openRename(row)"><q-item-section>重命名</q-item-section></q-item>
                       <q-separator />

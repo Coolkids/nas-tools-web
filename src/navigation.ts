@@ -59,7 +59,6 @@ export const navigationGroups: NavigationGroup[] = [
       { label: '媒体服务器', icon: 'dns', to: '/mediaserver' },
       { label: '媒体库', icon: 'video_settings', to: '/library' },
       { label: '消息通知', icon: 'notifications', to: '/notification' },
-      { label: '字幕', icon: 'subtitles', to: '/subtitle' },
       { label: '豆瓣同步', icon: 'sync_alt', to: '/douban' },
       { label: '过滤规则', icon: 'filter_alt', to: '/filterrule' },
       { label: '用户管理', icon: 'group', to: '/users' }

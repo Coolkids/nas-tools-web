@@ -252,12 +252,6 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '消息通知' }
   },
   {
-    path: '/subtitle',
-    name: 'subtitle',
-    component: () => import('@/views/setting/SubtitleView.vue'),
-    meta: { title: '字幕' }
-  },
-  {
     path: '/users',
     name: 'users',
     component: () => import('@/views/setting/UsersView.vue'),
