@@ -249,8 +249,8 @@ async function submit(keepOpen = false) {
     emit('error', '请选择季')
     return
   }
-  if (form.total_ep && isNaN(Number(form.total_ep))) {
-    emit('error', '总集数需为数字')
+  if (form.total_ep && !/^[1-9]\d*$/.test(form.total_ep)) {
+    emit('error', '总集数需为正整数')
     return
   }
   if (form.current_ep && isNaN(Number(form.current_ep))) {
@@ -365,7 +365,7 @@ async function submit(keepOpen = false) {
             </div>
             <div v-if="type === 'TV'" class="form-grid row-tv q-mt-md">
               <q-select v-model="form.season" outlined dense emit-value map-options clearable label="季 *" :options="seasonOptions" :disable="submitting" :readonly="lockSeason" />
-              <q-input v-model="form.total_ep" outlined dense label="总集数" placeholder="可留空，使用 TMDB 信息"><template #append><HelpTip text="可留空应用 TMDB 剧集信息" /></template></q-input>
+              <q-input v-model="form.total_ep" outlined dense label="总集数（选填）" inputmode="numeric" placeholder="留空跟随 TMDB"><template #append><HelpTip text="填写后固定总集数，清空并保存后恢复跟随 TMDB 更新" /></template></q-input>
               <q-input v-model="form.current_ep" outlined dense label="开始订阅集数" placeholder="从第几集开始" inputmode="numeric" :disable="submitting" />
             </div>
             <div v-if="type === 'TV' && form.season && !form.fuzzy_match" class="q-mt-sm text-caption" role="status">

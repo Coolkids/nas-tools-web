@@ -150,7 +150,6 @@ onBeforeUnmount(() => { generation += 1 })
 
     <AddRssMediaDialog v-model="rssDialogVisible" :type="mediaType" :rssid="subscription || undefined"
       :lock-season="!!season" :initial-season="season ? String(season.number).padStart(2, '0') : undefined"
-      :initial-total-ep="season?.episodes ? String(season.episodes) : undefined"
       :initial-name="media?.title" :initial-year="media?.year" :initial-keyword="media?.title"
       @success="onRssSuccess" @error="modal.error($event)" />
     <ScrollToTop />
