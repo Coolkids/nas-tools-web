@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
 import { useQuasar } from 'quasar'
-import { getDownloadSummary } from '@/api/download'
+import { useDownloadStream } from '@/composables/useDownloadStream'
 import PageHeader from '@/components/PageHeader.vue'
 import OverviewSection from '@/components/OverviewSection.vue'
 import { useModalStore } from '@/stores/modal'
@@ -37,15 +37,19 @@ function useSection<T extends { code: number; reason?: string }>(fetchData: () =
 
 const media = useSection(getLibraryMediacount)
 const space = useSection(getLibrarySpacesize)
-const downloads = useSection(getDownloadSummary)
+const downloads = useDownloadStream(true)
 const stats = useSection(getTransferStatistics)
 const history = useSection(getLibraryPlayhistory)
-const sections = [media, downloads, space, stats, history]
-const loading = computed(() => sections.some(section => section.state === 'loading'))
-function refresh() {
+const sections = [media, space, stats, history]
+const loading = computed(() => downloads.state === 'loading' || sections.some(section => section.state === 'loading'))
+function refreshSections() {
   sections.forEach(section => void section.reload())
 }
-onMounted(refresh)
+function refresh() {
+  downloads.reload()
+  refreshSections()
+}
+onMounted(refreshSections)
 
 const metrics = computed(() => {
   const counts = media.data

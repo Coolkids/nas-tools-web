@@ -3,33 +3,17 @@ import instance, { doAction, type DoResult } from './request'
 export interface DownloadTask {
   id: string
   name: string
-  title: string
-  image: string
+  title?: string
+  image?: string
   speed: string
   state: string
   progress: number
-}
-
-interface DownloadingResult {
-  code: number
-  msg?: string
-  result: DownloadTask[]
-}
-
-export function getDownloadSummary() {
-  return doAction<{ code: number; total?: number; result: Omit<DownloadTask, 'title' | 'image'>[] }>(
-    'get_downloading', { summary: true }
-  )
 }
 
 interface PtResult {
   retcode: number
   retmsg?: string
   id: string | string[]
-}
-
-export function getDownloading(): Promise<DownloadingResult> {
-  return doAction<DownloadingResult>('get_downloading', {})
 }
 
 export function ptStart(id: string | string[]): Promise<PtResult> {

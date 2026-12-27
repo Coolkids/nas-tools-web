@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { QTableProps } from 'quasar'
 import PageHeader from '@/components/PageHeader.vue'
 import AddDownloadDialog from '@/components/AddDownloadDialog.vue'
 import PosterPreview from '@/components/PosterPreview.vue'
 import { useModalStore } from '@/stores/modal'
-import { getDownloading, ptStart, ptStop, ptRemove, type DownloadTask } from '@/api/download'
+import { useDownloadStream } from '@/composables/useDownloadStream'
+import { ptStart, ptStop, ptRemove, type DownloadTask } from '@/api/download'
 
 const modal = useModalStore()
-const loading = ref(false)
-const list = ref<DownloadTask[]>([])
-const loadInFlight = ref(false)
-let pollTimer: ReturnType<typeof setTimeout> | null = null
-let pollActive = false
+const downloads = useDownloadStream()
+const loading = computed(() => downloads.state === 'loading')
+const list = computed(() => downloads.data?.result ?? [])
 
 const columns: QTableProps['columns'] = [
   { name: 'task', label: '任务', field: (row: DownloadTask) => row.title || row.name, align: 'left' },
@@ -21,57 +20,7 @@ const columns: QTableProps['columns'] = [
   { name: 'actions', label: '操作', field: 'id', align: 'right' }
 ]
 
-async function load(options: { silent?: boolean } = {}) {
-  if (loadInFlight.value) return
-  loadInFlight.value = true
-  if (!options.silent) loading.value = true
-  try {
-    const res = await getDownloading()
-    if (res.code === 0) list.value = res.result || []
-  } catch {
-    // 静默轮询失败保留最后一次成功数据；手动刷新由按钮状态反馈
-  } finally {
-    loadInFlight.value = false
-    loading.value = false
-  }
-}
-
-function schedulePoll(delay = 5000) {
-  if (pollTimer) clearTimeout(pollTimer)
-  pollTimer = setTimeout(async () => {
-    if (!pollActive) return
-    if (document.visibilityState === 'visible') await load({ silent: true })
-    if (pollActive) schedulePoll(5000)
-  }, delay)
-}
-
-function onVisibilityChange() {
-  if (document.visibilityState === 'visible') {
-    void load({ silent: true })
-    schedulePoll(5000)
-  } else if (pollTimer) {
-    clearTimeout(pollTimer)
-    pollTimer = null
-  }
-}
-
-onMounted(() => {
-  pollActive = true
-  void load()
-  schedulePoll()
-  document.addEventListener('visibilitychange', onVisibilityChange)
-})
-onUnmounted(() => {
-  pollActive = false
-  if (pollTimer) clearTimeout(pollTimer)
-  document.removeEventListener('visibilitychange', onVisibilityChange)
-})
-
 const count = computed(() => list.value.length)
-
-async function manualRefresh() {
-  await load()
-}
 
 function isStopped(task: DownloadTask) {
   return task.state !== 'Downloading'
@@ -79,7 +28,7 @@ function isStopped(task: DownloadTask) {
 
 function stateMeta(task: DownloadTask) {
   if (task.state === 'Downloading') return { label: '下载中', color: 'positive' }
-  if (task.state === 'Paused' || task.state === 'Stopped') return { label: '已暂停', color: 'grey-7' }
+  if (task.state === 'Paused' || task.state === 'Stopped' || task.state === 'Stoped') return { label: '已暂停', color: 'grey-7' }
   if (task.state) return { label: task.state, color: 'info' }
   return { label: '未知状态', color: 'grey-7' }
 }
@@ -96,7 +45,6 @@ async function onStart(task: DownloadTask) {
       modal.error(response.retmsg || '开始失败')
       return
     }
-    await load({ silent: true })
   } catch (error) {
     modal.error(error instanceof Error ? error.message : '开始失败')
   }
@@ -109,7 +57,6 @@ async function onStop(task: DownloadTask) {
       modal.error(response.retmsg || '暂停失败')
       return
     }
-    await load({ silent: true })
   } catch (error) {
     modal.error(error instanceof Error ? error.message : '暂停失败')
   }
@@ -125,7 +72,6 @@ async function onRemove(task: DownloadTask) {
       return
     }
     modal.success('已提交删除请求')
-    await load({ silent: true })
   } catch (error) {
     modal.error(error instanceof Error ? error.message : '删除失败')
   }
@@ -139,7 +85,6 @@ function openAddDialog(type: 'torrent' | 'magnet') {
 }
 function onAddSuccess() {
   modal.success('已提交下载请求')
-  void load({ silent: true })
 }
 function onAddError(message: string) {
   modal.error(`添加下载失败：${message}`)
@@ -162,11 +107,14 @@ function onAddError(message: string) {
             </q-item>
           </q-list>
         </q-btn-dropdown>
-        <q-btn outline icon="refresh" label="刷新" :loading="loading" @click="manualRefresh" />
+        <q-btn outline icon="refresh" label="刷新" :loading="loading" @click="downloads.reload" />
       </template>
     </PageHeader>
 
-    <q-card v-if="!loading && count === 0" flat bordered class="empty-card">
+    <q-banner v-if="downloads.state === 'failed'" class="text-negative">
+      下载进度暂时不可用，可点击刷新重试。
+    </q-banner>
+    <q-card v-if="downloads.state === 'ready' && count === 0" flat bordered class="empty-card">
       <q-card-section class="column items-center q-pa-xl text-center">
         <q-icon name="download_done" size="48px" color="grey-5" />
         <div class="text-subtitle1 q-mt-md">当前下载器中没有正在下载的任务</div>
