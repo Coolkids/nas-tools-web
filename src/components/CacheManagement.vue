@@ -91,15 +91,38 @@ const persistentBytes = computed(() => {
   return Math.max(...values.map(Number))
 })
 const latestStatsAt = computed(() => Math.max(0, ...caches.value.map((cache) => Number(cache.stats_at || 0))))
+const groupNames = {
+  '媒体识别与 AI': ['recognition_parse', 'recognition_identity', 'recognition_search', 'recognition_detail', 'recognition_episode', 'tmdb_metadata'],
+  'TMDB 榜单': ['TmdbHotMoviesCache', 'TmdbHotTvsCache', 'TmdbNewMoviesCache', 'TmdbNewTvsCache', 'TmdbUpcomingMoviesCache', 'TmdbTrendingCache', 'tmdb_discover'],
+  '媒体资料（TMDB、豆瓣、Bangumi）': [
+    'tmdb_request', 'TmdbEnTitleCache', 'TmdbSeasonDetailCache',
+    'douban_api', 'douban_detail', 'douban_user', 'bangumi'
+  ],
+  '图片与网页': ['fanart', 'wallpaper', 'web_request'],
+  '资源搜索': ['TorznabCache'],
+  '系统与认证': ['TokenCache', 'ConfigLoadCache']
+}
+const groupByName = new Map<string, string>()
+for (const [label, names] of Object.entries(groupNames)) {
+  for (const name of names) groupByName.set(name, label)
+}
+const query = computed(() => search.value?.trim().toLocaleLowerCase() || '')
+const filtering = computed(() => Boolean(query.value) || cacheType.value !== 'all')
 const filteredCaches = computed(() => caches.value.filter((cache) => {
-  const query = search.value.trim().toLocaleLowerCase()
-  const matchesSearch = !query || `${cache.label} ${cache.name} ${cache.description || ''}`.toLocaleLowerCase().includes(query)
+  const matchesSearch = !query.value || `${groupByName.get(cache.name) || ''} ${cache.label} ${cache.name} ${cache.description || ''}`.toLocaleLowerCase().includes(query.value)
   const matchesType = cacheType.value === 'all'
     || (cacheType.value === 'persistent' && cache.persistent)
     || (cacheType.value === 'memory' && !cache.persistent)
-    || (cacheType.value === 'recognition' && /recognition|parse|ai/i.test(`${cache.name} ${cache.label}`))
+    || (cacheType.value === 'recognition' && groupByName.get(cache.name) === '媒体识别与 AI')
     || (cacheType.value === 'wallpaper' && /wallpaper/i.test(`${cache.name} ${cache.label}`))
   return matchesSearch && matchesType
+}))
+const groups = computed(() => [...Object.keys(groupNames), '其他缓存'].flatMap(label => {
+  const rows = filteredCaches.value.filter(cache => (groupByName.get(cache.name) ?? '其他缓存') === label)
+  if (!rows.length) return []
+  const entries = rows.reduce((sum, cache) => sum + cache.entries, 0)
+  const memory = rows.every(hasMemoryStats) ? rows.reduce((sum, cache) => sum + cache.memory_bytes!, 0) : null
+  return [{ label, rows, entries, memory }]
 }))
 const columns: QTableColumn<SystemCache>[] = [
   { name: 'label', label: '缓存类型', field: 'label', align: 'left' },
@@ -492,7 +515,7 @@ defineExpose({ refresh, confirmLeave })
     <div class="text-caption text-secondary q-mb-md">磁盘模式重启后恢复未过期缓存；内存模式重启后清空。Redis / Valkey 的持久化由服务端配置决定。认证令牌和配置加载缓存始终保存在本机内存中。</div>
     <div v-if="backend?.store_path" class="text-caption text-secondary q-mb-md">本地缓存文件：{{ backend.store_path }}</div>
     <div class="text-caption text-secondary q-mb-md">内存统计按{{ backend?.memory_scope === 'remote' ? '远程服务' : '本机' }}口径展示；数据量为估算统计，不影响缓存写入。</div>
-    <div class="text-caption text-secondary q-mb-md">每类缓存可单独设置有效期，支持分钟、小时、天或永久。TMDB 榜单统一管理热门、最新、即将上映和趋势缓存。</div>
+    <div class="text-caption text-secondary q-mb-md">展开分组，可单独设置每项缓存的有效期或清理该项。</div>
     <q-banner v-if="error" class="bg-negative text-white q-mb-md" rounded>{{ error }}</q-banner>
     <q-banner v-if="missingMemoryStats" class="bg-warning text-white q-mb-md" rounded>{{ backend ? '部分缓存未提供内存统计；远程模式请检查服务端 MEMORY USAGE 权限。' : '当前接口未提供完整的内存统计，请重启后端后刷新。' }}</q-banner>
     <div class="cache-filters q-mb-sm">
@@ -502,45 +525,56 @@ defineExpose({ refresh, confirmLeave })
         { value: 'memory', label: '仅内存' }, { value: 'recognition', label: '识别 / AI' }, { value: 'wallpaper', label: '登录壁纸' }
       ]" />
     </div>
-    <q-table flat bordered :rows="filteredCaches" :columns="columns" row-key="name" :loading="loading" :grid="$q.screen.lt.sm" :pagination="{ rowsPerPage: 0, sortBy: 'entries', descending: true }" hide-pagination no-data-label="暂无符合条件的缓存" wrap-cells>
-      <template #item="props">
-        <q-card flat bordered class="cache-card q-ma-xs">
-          <q-card-section class="row items-start no-wrap q-pb-sm">
-            <div class="col"><div class="text-subtitle2 row items-center q-gutter-x-sm q-gutter-y-xs"><span>{{ props.row.label }}</span><CacheHotRefreshBadge :status="props.row.hot_refresh" /></div><div v-if="props.row.description" class="text-caption text-secondary">{{ props.row.description }}</div><div class="text-caption text-secondary">{{ props.row.entries }} 条有效缓存<span v-if="props.row.max_entries === 1"> · 上限 1 条</span></div></div>
-            <q-btn flat dense color="negative" label="清理" :loading="clearing === props.row.name" :disable="loading || Boolean(clearing) || Boolean(backend?.maintenance)" @click="clear(props.row.name, props.row.label)" />
-          </q-card-section>
-          <q-separator />
-          <q-card-section class="text-caption cache-card-stats">
-            <div>内存占用{{ props.row.stats_estimated ? '（估算）' : '' }}：{{ formatBytes(props.row.memory_bytes) }}</div>
-            <div v-if="hasByteValue(props.row.bytes)">缓存数据量：{{ formatBytes(props.row.bytes) }}</div>
-            <div v-if="hasLocalFileData(props.row)">本地文件占用：{{ formatBytes(props.row.store_bytes) }}</div>
-            <div>有效期：{{ formatTtl(props.row.ttl_seconds) }}</div>
-            <div>{{ backendLabels[props.row.backend] || (props.row.persistent ? '持久保存' : '内存') }} · {{ formatTime(props.row.stats_at) }}</div>
-          </q-card-section>
-          <q-card-actions align="right"><q-btn flat color="primary" icon="schedule" label="有效期设置" :disable="loading || Boolean(clearing) || ttlSaving || Boolean(backend?.maintenance)" @click="openTtlEditor(props.row)" /></q-card-actions>
-        </q-card>
-      </template>
-      <template #body-cell-label="props">
-        <q-td :props="props"><div class="row items-center q-gutter-x-sm q-gutter-y-xs"><span>{{ props.row.label }}</span><CacheHotRefreshBadge :status="props.row.hot_refresh" /></div><div v-if="props.row.description" class="text-caption text-secondary">{{ props.row.description }}</div></q-td>
-      </template>
-      <template #body-cell-entries="props">
-        <q-td :props="props">{{ props.row.entries }}<q-badge v-if="props.row.max_entries === 1" class="q-ml-sm" color="grey">上限 1 条</q-badge></q-td>
-      </template>
-      <template #body-cell-memory_bytes="props">
-        <q-td :props="props">
-          <div>{{ props.row.stats_estimated ? '约 ' : '' }}{{ formatBytes(props.row.memory_bytes) }}</div>
-          <div v-if="hasByteValue(props.row.bytes)" class="text-caption text-secondary">数据量 {{ formatBytes(props.row.bytes) }}</div>
-          <div v-if="hasLocalFileData(props.row)" class="text-caption text-secondary">本地文件 {{ formatBytes(props.row.store_bytes) }}</div>
-        </q-td>
-      </template>
-      <template #body-cell-ttl_seconds="props"><q-td :props="props">{{ formatTtl(props.row.ttl_seconds) }}</q-td></template>
-      <template #body-cell-persistent="props">
-        <q-td :props="props"><q-badge :color="props.row.backend && props.row.backend !== 'memory' ? 'positive' : 'grey'">{{ backendLabels[props.row.backend] || (props.row.persistent ? '持久保存' : '内存') }}</q-badge></q-td>
-      </template>
-      <template #body-cell-actions="props">
-        <q-td :props="props" class="cache-row-actions"><q-btn flat dense color="primary" icon="schedule" label="有效期设置" :disable="loading || Boolean(clearing) || ttlSaving || Boolean(backend?.maintenance)" @click="openTtlEditor(props.row)" /><q-btn flat dense color="negative" label="清理" :loading="clearing === props.row.name" :disable="loading || Boolean(clearing) || ttlSaving || Boolean(backend?.maintenance)" @click="clear(props.row.name, props.row.label)" /></q-td>
-      </template>
-    </q-table>
+    <section class="cache-groups" aria-label="缓存分组">
+      <details v-for="group in groups" :key="group.label" :open="filtering">
+        <summary>
+          <span class="cache-group-title">{{ group.label }} <small>{{ group.rows.length }} 项</small></span>
+          <span class="cache-group-count">{{ group.entries }} 条</span>
+          <span class="cache-group-memory">{{ group.memory === null ? '内存未知' : '约 ' + formatBytes(group.memory) }}</span>
+          <q-icon name="expand_more" size="20px" aria-hidden="true" />
+        </summary>
+        <q-table flat :rows="group.rows" :columns="columns" row-key="name" :loading="loading" :grid="$q.screen.lt.sm" :pagination="{ rowsPerPage: 0, sortBy: 'entries', descending: true }" hide-pagination no-data-label="暂无符合条件的缓存" wrap-cells>
+          <template #item="props">
+            <q-card flat bordered class="cache-card q-ma-xs">
+              <q-card-section class="row items-start no-wrap q-pb-sm">
+                <div class="col"><div class="text-subtitle2 row items-center q-gutter-x-sm q-gutter-y-xs"><span>{{ props.row.label }}</span><CacheHotRefreshBadge :status="props.row.hot_refresh" /></div><div v-if="props.row.description" class="text-caption text-secondary">{{ props.row.description }}</div><div class="text-caption text-secondary">{{ props.row.entries }} 条有效缓存<span v-if="props.row.max_entries === 1"> · 上限 1 条</span></div></div>
+                <q-btn flat dense color="negative" label="清理" :loading="clearing === props.row.name" :disable="loading || Boolean(clearing) || Boolean(backend?.maintenance)" @click="clear(props.row.name, props.row.label)" />
+              </q-card-section>
+              <q-separator />
+              <q-card-section class="text-caption cache-card-stats">
+                <div>内存占用{{ props.row.stats_estimated ? '（估算）' : '' }}：{{ formatBytes(props.row.memory_bytes) }}</div>
+                <div v-if="hasByteValue(props.row.bytes)">缓存数据量：{{ formatBytes(props.row.bytes) }}</div>
+                <div v-if="hasLocalFileData(props.row)">本地文件占用：{{ formatBytes(props.row.store_bytes) }}</div>
+                <div>有效期：{{ formatTtl(props.row.ttl_seconds) }}</div>
+                <div>{{ backendLabels[props.row.backend] || (props.row.persistent ? '持久保存' : '内存') }} · {{ formatTime(props.row.stats_at) }}</div>
+              </q-card-section>
+              <q-card-actions align="right"><q-btn flat color="primary" icon="schedule" label="有效期设置" :disable="loading || Boolean(clearing) || ttlSaving || Boolean(backend?.maintenance)" @click="openTtlEditor(props.row)" /></q-card-actions>
+            </q-card>
+          </template>
+          <template #body-cell-label="props">
+            <q-td :props="props"><div class="row items-center q-gutter-x-sm q-gutter-y-xs"><span>{{ props.row.label }}</span><CacheHotRefreshBadge :status="props.row.hot_refresh" /></div><div v-if="props.row.description" class="text-caption text-secondary">{{ props.row.description }}</div></q-td>
+          </template>
+          <template #body-cell-entries="props">
+            <q-td :props="props">{{ props.row.entries }}<q-badge v-if="props.row.max_entries === 1" class="q-ml-sm" color="grey">上限 1 条</q-badge></q-td>
+          </template>
+          <template #body-cell-memory_bytes="props">
+            <q-td :props="props">
+              <div>{{ props.row.stats_estimated ? '约 ' : '' }}{{ formatBytes(props.row.memory_bytes) }}</div>
+              <div v-if="hasByteValue(props.row.bytes)" class="text-caption text-secondary">数据量 {{ formatBytes(props.row.bytes) }}</div>
+              <div v-if="hasLocalFileData(props.row)" class="text-caption text-secondary">本地文件 {{ formatBytes(props.row.store_bytes) }}</div>
+            </q-td>
+          </template>
+          <template #body-cell-ttl_seconds="props"><q-td :props="props">{{ formatTtl(props.row.ttl_seconds) }}</q-td></template>
+          <template #body-cell-persistent="props">
+            <q-td :props="props"><q-badge :color="props.row.backend && props.row.backend !== 'memory' ? 'positive' : 'grey'">{{ backendLabels[props.row.backend] || (props.row.persistent ? '持久保存' : '内存') }}</q-badge></q-td>
+          </template>
+          <template #body-cell-actions="props">
+            <q-td :props="props" class="cache-row-actions"><q-btn flat dense color="primary" icon="schedule" label="有效期设置" :disable="loading || Boolean(clearing) || ttlSaving || Boolean(backend?.maintenance)" @click="openTtlEditor(props.row)" /><q-btn flat dense color="negative" label="清理" :loading="clearing === props.row.name" :disable="loading || Boolean(clearing) || ttlSaving || Boolean(backend?.maintenance)" @click="clear(props.row.name, props.row.label)" /></q-td>
+          </template>
+        </q-table>
+      </details>
+      <div v-if="!groups.length" class="text-center text-secondary q-pa-lg">暂无符合条件的缓存</div>
+    </section>
 
     <q-card flat bordered class="cache-maintenance-card q-mt-md">
       <div><div class="text-subtitle1">维护操作</div><div class="text-caption text-secondary">清理缓存后，后续请求会在需要时重新获取数据；迁移记录不受影响。</div></div>
@@ -607,6 +641,23 @@ defineExpose({ refresh, confirmLeave })
 </template>
 
 <style scoped>
+.cache-groups { border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface); }
+.cache-groups details + details { border-top: 1px solid var(--border-subtle); }
+.cache-groups summary { display: grid; grid-template-columns: 1fr auto 112px 20px; gap: 16px; align-items: center; padding: 16px; cursor: pointer; list-style: none; font-variant-numeric: tabular-nums; }
+.cache-groups summary::-webkit-details-marker { display: none; }
+.cache-groups summary:focus-visible { outline: 2px solid var(--q-primary); outline-offset: -3px; }
+.cache-groups summary:hover, .cache-groups details[open] summary { background: color-mix(in srgb, var(--q-primary) 6%, transparent); }
+.cache-groups details[open] summary .q-icon { transform: rotate(180deg); }
+.cache-group-title { font-weight: 600; }
+.cache-group-title small, .cache-group-memory { color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+.cache-group-title small { margin-left: 6px; white-space: nowrap; }
+.cache-group-memory { text-align: right; }
+@media (max-width: 599px) {
+  .cache-groups summary { grid-template-columns: 1fr auto 20px; gap: 3px 8px; padding: 12px; }
+  .cache-group-title, .cache-groups summary .q-icon { grid-row: span 2; }
+  .cache-group-count { text-align: right; }
+  .cache-group-memory { grid-column: 2; grid-row: 2; }
+}
 .cache-card { width: 100%; }
 .cache-management :deep(.q-btn) { min-height: 44px; }
 .cache-loading-skeleton { display: grid; gap: 14px; }
