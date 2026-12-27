@@ -24,7 +24,7 @@ const total = ref(0)
 
 const reRssDialogVisible = ref(false)
 const reRssType = ref<RssType>('MOV')
-const reRssInitial = ref({ name: '', year: '', season: '', totalEp: '', currentEp: '' })
+const reRssInitial = ref({ name: '', keyword: '', year: '', season: '', totalEp: '', currentEp: '' })
 
 const tabs = [
   { label: '全部', value: '' },
@@ -114,6 +114,7 @@ function onReRss(item: RssHistoryItem) {
   reRssType.value = type
   reRssInitial.value = {
     name: item.NAME || '',
+    keyword: item.KEYWORD ?? '',
     year: item.YEAR || '',
     season: item.SEASON ? String(item.SEASON).replace(/^S/, '').padStart(2, '0') : '',
     totalEp: item.TOTAL ? String(item.TOTAL) : '',
@@ -234,6 +235,7 @@ function goBack() {
       v-model="reRssDialogVisible"
       :type="reRssType"
       :initial-name="reRssInitial.name"
+      :initial-keyword="reRssInitial.keyword"
       :initial-year="reRssInitial.year"
       :initial-season="reRssInitial.season"
       :initial-total-ep="reRssInitial.totalEp"

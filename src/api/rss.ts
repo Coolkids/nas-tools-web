@@ -5,6 +5,7 @@ export interface RssHistoryItem {
   TYPE: string
   RSSID: string
   NAME: string
+  KEYWORD?: string | null
   YEAR: string
   TMDBID: string
   SEASON: string
