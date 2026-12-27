@@ -18,7 +18,10 @@ export interface RecommendItem {
   site?: string
 }
 
+export type DownloadCursor = { date: string | null; id: number } | null
+
 export interface GetRecommendParams {
+  cursor?: DownloadCursor
   type: string
   subtype?: string
   page?: number
@@ -31,16 +34,19 @@ export interface GetRecommendParams {
 }
 
 interface RecommendResponse {
+  next_cursor?: DownloadCursor
   code: number
   msg?: string
   message?: string
   Items?: RecommendItem[]
   data?: {
+    next_cursor?: DownloadCursor
     Items?: RecommendItem[]
   }
 }
 
 export interface GetRecommendResult {
+  next_cursor?: DownloadCursor
   code: number
   msg?: string
   Items: RecommendItem[]
@@ -50,6 +56,7 @@ export async function getRecommend(params: GetRecommendParams): Promise<GetRecom
   const response = await doAction<RecommendResponse>('get_recommend', params)
   return {
     code: response.code,
+    next_cursor: response.next_cursor ?? response.data?.next_cursor,
     msg: response.msg || response.message,
     Items: response.Items || response.data?.Items || []
   }

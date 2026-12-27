@@ -1,6 +1,6 @@
 import { ref, watch, type Ref } from 'vue'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
-import { getRecommend, proxyDoubanImage, type RecommendItem } from '@/api/discovery'
+import { getRecommend, proxyDoubanImage, type DownloadCursor, type RecommendItem } from '@/api/discovery'
 import { getPageScrollClientHeight, getPageScrollHeight, getPageScrollTarget, getPageScrollTop, type PageScrollTarget } from '@/utils/pageScroll'
 
 export const DISCOVERY_MAX_PAGE = 20
@@ -50,8 +50,10 @@ export function useDiscovery(typeCfg: Ref<TypeConfig>) {
   const filterParams = ref<Record<string, string>>({})
   let scrollTarget: PageScrollTarget | null = null
   let generation = 0
+  let cursor: DownloadCursor = null
 
   onBeforeRouteLeave(to => {
+    if (typeCfg.value.type === 'DOWNLOADED') return
     if (!items.value.length || !['media_detail', 'search'].includes(String(to.name))) return
     recent.set(position + route.fullPath, {
       items: items.value, page: page.value, noMore: noMore.value, filters: filterParams.value
@@ -67,13 +69,19 @@ export function useDiscovery(typeCfg: Ref<TypeConfig>) {
     loadError.value = ''
     try {
       const response = await getRecommend({
+        ...(type === 'DOWNLOADED' ? { cursor } : {}),
         type, subtype, week, tmdbid, personid, keyword, source, page: page.value, params: filterParams.value
       })
       if (token !== generation) return
       if (response.code !== 0) throw new Error(response.msg || '暂时无法加载该来源')
       const batch = response.Items || []
       items.value.push(...batch)
-      noMore.value = !batch.length || page.value >= DISCOVERY_MAX_PAGE
+      if (type === 'DOWNLOADED') {
+        cursor = response.next_cursor ?? null
+        noMore.value = !cursor
+      } else {
+        noMore.value = !batch.length || page.value >= DISCOVERY_MAX_PAGE
+      }
       page.value++
     } catch (error) {
       if (token === generation) loadError.value = error instanceof Error ? error.message : '加载失败'
@@ -85,6 +93,7 @@ export function useDiscovery(typeCfg: Ref<TypeConfig>) {
   function reset() {
     generation++
     items.value = []
+    cursor = null
     page.value = 1
     loading.value = false
     noMore.value = false
