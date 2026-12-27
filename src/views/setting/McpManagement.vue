@@ -10,12 +10,14 @@ const service = ref<Service>()
 const report = ref<Report>()
 const busy = ref(false)
 const error = ref('')
-const owner = ref('')
-const rootLabel = ref('')
-const rootPath = ref('')
-const previewTokens = computed(() => (service.value?.tokens ?? [])
-  .filter(t => valid(t) && t.scopes.includes('organize:preview'))
-  .map(t => ({ label: t.name + ' · ' + t.id.slice(0, 8), value: t.id })))
+const expiryMode = ref<'keep' | 'days' | 'permanent'>('days')
+const paths = ref('')
+const pathList = computed(() => paths.value.split('\n').map(path => path.trim()).filter(Boolean))
+const groups = [
+  ['status:read'],
+  ['subscriptions:read', 'subscriptions:add'],
+  ['organize:preview', 'organize:write', 'organize:attachments'],
+]
 const panel = ref('tokens')
 const name = ref('')
 const scopes = ref<string[]>([])
@@ -24,10 +26,12 @@ const grantedTools = computed(() => Object.entries(service.value?.tools ?? {})
   .map(([tool]) => tool))
 const lifetime = ref(30)
 const editing = ref<Token>()
+const existingRoots = computed(() => service.value?.roots?.filter(root => root.owner === editing.value?.id) ?? [])
+const needsPaths = computed(() => scopes.value.includes('organize:preview') && !existingRoots.value.length)
 const modeNames: Record<string, string> = {
   MOVE: '移动', LINK: '硬链接', SOFTLINK: '软链接', COPY: '复制', QUARANTINE: '移入隔离区', RESTORE: '恢复',
 }
-const batchStates: Record<string, string> = { waiting: '待批准', approved: '已批准，等待调用', running: '执行中',
+const batchStates: Record<string, string> = { waiting: '待批准', approved: '等待启动', running: '执行中',
   pausing: '正在暂停', paused: '已暂停', cancelling: '正在取消', cancelled: '已取消', done: '已完成',
   stopped: '已停止，请核对', uncertain: '结果不明', queued: '待执行', applying: '执行中', failed: '失败' }
 const approval = ref<HTMLDialogElement>()
@@ -56,7 +60,7 @@ const labels: Record<string, string> = { stale: '长期未更新', baseline: '�
   unknown: '待核对', edition: '洗版', complete: '已入库', error: '检查失败' }
 const filters = [{ label: '全部状态', value: '' }, ...Object.entries(labels).map(([value, label]) => ({ value, label }))]
 const time = (value?: number | null) => value ? new Date(value * 1000).toLocaleString() : '暂无'
-const valid = (token: Token) => !token.revoked && token.expires > now()
+const valid = (token: Token) => !token.revoked && (token.expires === 0 || token.expires > now())
 
 async function run(work: () => Promise<void>) {
   if (busy.value) return
@@ -94,20 +98,25 @@ async function copy(text: string) {
     modal.warning('无法使用剪贴板，请手动复制')
   }
 }
+const pathOwner = ref<Token>()
+function addPath(token: Token) {
+  paths.value = ''
+  pathOwner.value = token
+  editor.value = true
+}
 function edit(token?: Token) {
+  pathOwner.value = undefined
   editing.value = token
   scopes.value = token ? [...token.scopes] : Object.keys(service.value!.scopes).filter(key => key.endsWith(':read'))
   name.value = token?.name || ''
+  expiryMode.value = token && valid(token) ? 'keep' : 'days'
+  paths.value = ''
   lifetime.value = 30
   editor.value = true
 }
 function update(action: string, data: Record<string, unknown> = {}) {
   return run(async () => {
     const result = await manage(service.value!.csrf, action, data)
-    if (action === 'grant_root') {
-      rootPath.value = ''
-      rootLabel.value = ''
-    }
     editor.value = false
     if (result.secret) {
       secret.value = result.secret
@@ -117,17 +126,21 @@ function update(action: string, data: Record<string, unknown> = {}) {
     await load()
   })
 }
-function disabledScope(key: string) {
-  if (editing.value && !editing.value.scopes.includes(key)) return true
-  if (key === 'organize:attachments') return !scopes.value.includes('organize:write')
-  if (key === 'organize:write') return !scopes.value.includes('organize:preview') || scopes.value.includes('organize:attachments')
-  if (key === 'organize:preview') return scopes.value.includes('organize:write')
-  if (key === 'subscriptions:add') return !scopes.value.includes('subscriptions:read')
-  return key === 'subscriptions:read' && scopes.value.includes('subscriptions:add')
+function toggleScope(group: string[], index: number, enabled: boolean) {
+  const selected = new Set(scopes.value)
+  if (enabled) group.slice(0, index + 1).forEach(key => selected.add(key))
+  else group.slice(index).forEach(key => selected.delete(key))
+  scopes.value = [...selected]
 }
 function save() {
-  if (editing.value) return update('restrict', { id: editing.value.id, scopes: scopes.value })
-  return update('create', { name: name.value.trim(), days: lifetime.value, scopes: scopes.value })
+  if (pathOwner.value) return update('grant_root', { owner: pathOwner.value.id, path: paths.value.trim() })
+  const data = {
+    scopes: scopes.value,
+    ...(needsPaths.value ? { paths: pathList.value } : {}),
+    ...(expiryMode.value === 'keep' ? {} : { days: expiryMode.value === 'permanent' ? 0 : lifetime.value }),
+  }
+  if (editing.value) return update('update', { id: editing.value.id, ...data })
+  return update('create', { name: name.value.trim(), ...data })
 }
 async function change(token: Token, rotate: boolean) {
   const title = rotate ? '轮换令牌' : '撤销令牌'
@@ -178,29 +191,37 @@ function switchPanel(value: string) {
       </section>
       <div class="card content">
         <q-tabs aria-label="MCP 管理" :model-value="panel" align="left" active-color="primary" indicator-color="primary" :breakpoint="0" @update:model-value="switchPanel">
-          <q-tab :disable="busy" name="tokens" label="访问令牌" /><q-tab v-if="service.roots" :disable="busy" name="roots" label="整理目录" />
-          <q-tab v-if="service.batches" id="mcp-batches-tab" :disable="busy" name="batches" label="整理审批" />
+          <q-tab :disable="busy" name="tokens" label="访问令牌" />
+          <q-tab v-if="service.batches" id="mcp-batches-tab" :disable="busy" name="batches" label="整理批次" />
           <q-tab :disable="busy" name="report" label="订阅检查" /><q-tab :disable="busy" name="logs" label="调用记录" />
         </q-tabs>
         <q-separator />
         <section v-if="panel === 'tokens'">
-          <div class="line"><div><h2>访问令牌</h2><p>默认只读。添加订阅需要单独授权，已有令牌只能收窄权限。</p></div>
+          <div class="line"><div><h2>访问令牌</h2><p>默认只读。已有和新建的整理写入令牌均可直接执行新批次。</p></div>
             <q-btn icon="add" color="primary" label="新建令牌" :disable="busy" @click="edit()" /></div>
           <p v-if="!service.tokens.length" class="empty">尚未创建令牌。创建后，请立即保存仅展示一次的密钥。</p>
           <article v-for="token in service.tokens" :key="token.id" class="item">
             <div><strong>{{ token.name }}</strong><p>{{ token.id.slice(0, 8) }} · {{ token.revoked ? '已撤销' : valid(token) ? '有效' : '已过期' }}</p></div>
-            <div>{{ token.scopes.map(key => service?.scopes[key]).join('、') }}<p>到期 {{ time(token.expires) }} · 最近使用 {{ time(token.last_used) }}</p></div>
-            <div v-if="valid(token)" class="actions">
-              <q-btn v-if="token.scopes.length > 1" flat color="primary" label="收窄权限" :disable="busy" @click="edit(token)" />
-              <q-btn flat color="primary" label="轮换" :disable="busy" @click="change(token, true)" />
+            <div>{{ token.scopes.map(key => service?.scopes[key]).join('、') }}<p>{{ token.expires === 0 ? '长期有效' : '到期 ' + time(token.expires) }} · 最近使用 {{ time(token.last_used) }}</p>
+              <template v-if="valid(token) && token.scopes.includes('organize:preview')">
+                <div v-for="root in service.roots?.filter(r => r.owner === token.id)" :key="root.id">
+                  <bdi>{{ root.path }}</bdi>
+                  <q-btn flat dense color="negative" label="取消授权" :disable="busy" @click="update('revoke_root', { id: root.id })" />
+                </div>
+                <q-btn flat dense color="primary" label="添加来源目录" :disable="busy" @click="addPath(token)" />
+              </template>
+            </div>
+            <div v-if="!token.revoked" class="actions">
+              <q-btn flat color="primary" label="编辑令牌" :disable="busy" @click="edit(token)" />
+              <q-btn v-if="valid(token)" flat color="primary" label="轮换" :disable="busy" @click="change(token, true)" />
               <q-btn flat color="negative" label="撤销" :disable="busy" @click="change(token, false)" />
             </div>
           </article>
         </section>
         <section v-else-if="panel === 'batches'" role="tabpanel" aria-labelledby="mcp-batches-tab">
-          <div class="line"><h2>整理审批</h2><q-btn flat label="刷新批次" :disable="busy" @click="run(load)" /></div>
+          <div class="line"><h2>整理批次</h2><q-btn flat label="刷新批次" :disable="busy" @click="run(load)" /></div>
           <p v-if="!service.batches?.length">暂无整理批次。</p>
-          <p v-else>显示最近 20 批，优先显示待处理批次。每批独立授权。暂停后请重新批准，由原令牌继续调用。</p>
+          <p v-else>显示最近 20 批，优先显示待处理批次。令牌可直接启动新批次。手动暂停后，需在此允许继续。</p>
           <article v-for="batch in service.batches" :key="batch.id" class="batch">
             <div class="line">
               <strong>{{ batchStates[batch.state] }} · {{ batch.items.length }} 项 · {{ (batch.items.reduce((n, i) => n + i.size, 0) / 1073741824).toFixed(2) }} GiB</strong>
@@ -226,23 +247,6 @@ function switchPanel(value: string) {
               <q-btn color="primary" label="批准本批" @click="approve" />
             </div>
           </dialog>
-        </section>
-        <section v-else-if="panel === 'roots'">
-          <h2>来源目录授权</h2>
-          <p>仅向指定令牌开放该目录及其子目录。轮换令牌后需重新授权。请填写 NAS-Tools 容器内路径。</p>
-          <form v-if="previewTokens.length" class="root-form"
-                @submit.prevent="update('grant_root', { owner, label: rootLabel.trim(), path: rootPath.trim() })">
-            <q-select v-model="owner" outlined emit-value map-options label="预览令牌" :options="previewTokens" />
-            <q-input v-model="rootLabel" outlined required maxlength="60" label="目录名称" placeholder="待整理电影" />
-            <q-input v-model="rootPath" outlined required label="容器路径" placeholder="/downloads/movies" />
-            <q-btn type="submit" color="primary" label="授权目录" :disable="!owner || busy" />
-          </form>
-          <p v-else>请先创建具有整理预览权限的令牌。</p>
-          <article v-for="root in service.roots" :key="root.id" class="item">
-            <strong>{{ root.label }}</strong>
-            <div>{{ root.path }}<p>{{ previewTokens.find(t => t.value === root.owner)?.label ?? '令牌已失效或权限已移除' }}</p></div>
-            <q-btn flat color="negative" label="取消授权" :disable="busy" @click="update('revoke_root', { id: root.id })" />
-          </article>
         </section>
         <section v-else-if="panel === 'report'">
           <h2>长期未更新订阅</h2>
@@ -281,22 +285,50 @@ function switchPanel(value: string) {
       </div>
       <q-dialog v-model="editor" aria-labelledby="token-title">
         <q-card class="sheet">
-          <h2 id="token-title">{{ editing ? '收窄权限' : '新建令牌' }}</h2>
-          <form @submit.prevent="save">
+          <form v-if="pathOwner" @submit.prevent="save">
+            <h2 id="token-title">为「{{ pathOwner.name }}」添加来源目录</h2>
+            <q-input v-model="paths" autofocus outlined required label="程序可访问的绝对路径" placeholder="/downloads/movies" />
+            <div class="actions"><q-btn v-close-popup flat label="取消" /><q-btn type="submit" color="primary" label="授权目录" :loading="busy" /></div>
+          </form>
+          <form v-else @submit.prevent="save">
+            <h2 id="token-title">{{ editing ? '编辑令牌' : '新建令牌' }}</h2>
             <q-input v-model="name" label="令牌名称" autofocus outlined required maxlength="60" :readonly="!!editing" placeholder="例如 书房 Codex" />
-            <q-input v-if="!editing" v-model.number="lifetime" type="number" min="1" max="365" required outlined label="有效期（天）" />
+            <fieldset><legend>有效期</legend>
+              <p v-if="editing">当前{{ editing.expires === 0 ? '长期有效' : (valid(editing) ? '到期时间为 ' : '已过期，原到期时间为 ') + time(editing.expires) }}</p>
+              <q-radio v-if="editing && valid(editing)" v-model="expiryMode" val="keep" label="保持原有效期" />
+              <q-radio v-model="expiryMode" val="days" label="从保存时起按天计算" />
+              <q-input v-if="expiryMode === 'days'" v-model.number="lifetime" type="number" min="1" max="365" required outlined label="有效天数（1 至 365）" />
+              <q-radio v-model="expiryMode" val="permanent" label="长期有效" />
+              <p v-if="editing">保存后原密钥继续使用，所有使用它的客户端都会获得新权限。</p>
+            </fieldset>
             <fieldset><legend>令牌权限</legend>
-              <q-checkbox v-for="(label, key) in service.scopes" :key="key" v-model="scopes" :val="key" :label="label" :disable="disabledScope(String(key))" />
-              <p v-if="scopes.includes('subscriptions:add')" role="status">允许添加电影和多季剧集订阅，可能触发自动下载。不能修改或删除已有订阅。</p>
-              <p v-else-if="editing && !editing.scopes.includes('subscriptions:add')">如需添加订阅，请新建令牌并授予添加权限。</p>
-              <p v-else>添加订阅需要先勾选查询和预览权限。</p>
-              <p v-if="scopes.includes('organize:write')">仅可执行网页已批准的清单。附件操作需单独勾选并逐项批准。</p>
+              <p>勾选下级会同时选中上级，取消上级会一并取消下级。</p>
+              <template v-for="groupKeys in groups" :key="groupKeys.join()">
+                <div v-for="(key, depth) in groupKeys" :key="key">
+                  <q-checkbox
+                    :style="{ marginInlineStart: depth * 1.5 + 'rem' }"
+                    :model-value="scopes.includes(key)" :label="service.scopes[key]"
+                    @update:model-value="toggleScope(groupKeys, depth, $event)" />
+                </div>
+              </template>
+              <p v-if="scopes.includes('subscriptions:add')">添加订阅可能触发自动下载。</p>
+              <p v-if="scopes.includes('organize:write')">可直接将来源文件整理到已配置的媒体库，包括移动文件，无需逐批审批。</p>
+              <p v-if="scopes.includes('organize:attachments')">可直接处理附件，包括隔离和恢复。</p>
+              <template v-if="scopes.includes('organize:preview') && existingRoots.length">
+                <p>已授权来源目录</p>
+                <bdi v-for="root in existingRoots" :key="root.id">{{ root.path }}</bdi>
+              </template>
+              <div v-if="needsPaths" class="q-my-sm">
+                <q-input v-model="paths" type="textarea" rows="3" outlined required label="整理来源目录（每行一个绝对路径）"
+                  placeholder="/downloads/movies" aria-describedby="path-hint" />
+                <p id="path-hint">授权范围包含子目录。请填写 NAS-Tools 运行时可访问的路径，执行整理还需要写入权限。</p>
+              </div>
               <div v-if="service.tools" class="tool-list" aria-live="polite">
                 <p>所选权限允许调用 {{ grantedTools.length }} 个工具</p>
                 <code v-for="tool in grantedTools" :key="tool">{{ tool }}</code>
               </div>
             </fieldset>
-            <div class="actions"><q-btn v-close-popup flat label="取消" /><q-btn color="primary" type="submit" :label="editing ? '保存权限' : '创建令牌'" :disable="!scopes.length || !name.trim()" :loading="busy" /></div>
+            <div class="actions"><q-btn v-close-popup flat label="取消" /><q-btn color="primary" type="submit" :label="editing ? '保存修改' : '创建令牌'" :disable="!scopes.length || !name.trim() || (needsPaths && !pathList.length)" :loading="busy" /></div>
           </form>
         </q-card>
       </q-dialog>
@@ -321,7 +353,6 @@ function switchPanel(value: string) {
 .approval:not([open]) { display: none }
 .approval { padding: 24px; margin: auto }
 .approval::backdrop { background: rgb(0 0 0 / 45%) }
-.root-form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); margin-block: 20px }
 .tool-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px }
 .tool-list p { width: 100% }
 .tool-list code { flex: none; max-width: 100%; background: var(--surface-muted); padding: 4px 6px; border-radius: 5px; overflow-wrap: anywhere }
