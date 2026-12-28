@@ -123,6 +123,7 @@ export interface CleanupPolicy {
   enabled: boolean; interval_hours: number; retention_value: number; retention_unit: 'day' | 'month'; max_records: number
 }
 export interface RecognitionConfig {
+  pricing: Record<string, string | null>
   schema_version: 3
   execution: { mode: 'complete_parallel'; progressive_early_stop: boolean
     allow_partial_success_on_deadline: boolean; max_running_tasks: number; max_queued_tasks: number; max_inflight_provider_requests: number }
@@ -156,6 +157,7 @@ export interface RecognitionProbeResult {
   usage?: LLMUsage | null; attempts?: Record<string, JsonValue>[]
 }
 export interface LLMUsage {
+  cost?: string | null; peak?: string | null; idle?: string | null; unpriced?: number; cache_estimated?: boolean; period?: string
   prompt_tokens: number | null; completion_tokens: number | null; total_tokens: number | null
   prompt_cache_hit_tokens: number | null; prompt_cache_miss_tokens: number | null; reasoning_tokens: number | null
   api_calls: number | null; unknown_calls: number | null; usage_complete: boolean
@@ -186,6 +188,7 @@ export interface RecognitionHistoryItem {
   duration_ms: number | null; failure_code: string | null; source_trace_id: string | null; result_title?: string | null; cache_source?: string | null; [key: string]: unknown
 }
 export interface RecognitionStatistics { code: number; counts: Partial<Record<RecognitionStatus, number>>; saved_count: number; record_mode: RecordMode
+  usage_trend?: Array<LLMUsage & { label: string }>
   llm_usage?: LLMUsage | null; llm_usage_incomplete_records?: number
   coverage: 'saved_records'; population_complete: false; metrics_scope: 'saved_records_only'; coverage_description: string
   success_rate: number | null; p95_duration_ms: number | null; can_manage: boolean }
@@ -260,7 +263,7 @@ export const cancelRecognition = (id: string) => mediaRequest<AcceptedRecognitio
 export const retryRecognition = (id: string, idempotency_key: string, bypass_identity_cache = false) => mediaRequest<AcceptedRecognitionTask>('POST', `/recognitions/${encodeURIComponent(id)}/retry`, { idempotency_key, bypass_identity_cache })
 export const confirmRecognition = (id: string, input: { media_type?: 'movie' | 'tv'; tmdb_id?: number; scope: { canonical_name: string; media_type: 'movie' | 'tv' | 'unknown'; year: number | null }; expected_override_version: number; clear?: boolean; idempotency_key: string }) =>
   mediaRequest<AcceptedRecognitionTask>('POST', `/recognitions/${encodeURIComponent(id)}/confirm`, input)
-export const getRecognitionStatistics = (filters: RecognitionHistoryFilters = {}, signal?: AbortSignal) => mediaRequest<RecognitionStatistics>('GET', '/recognitions/stats', undefined, filters, signal)
+export const getRecognitionStatistics = (filters: RecognitionHistoryFilters & { usage_source?: string } = {}, signal?: AbortSignal) => mediaRequest<RecognitionStatistics>('GET', '/recognitions/stats', undefined, filters, signal)
 export const recognitionStreamUrl = (id: string) => `${instance.defaults.baseURL || ''}${MEDIA_API}/recognitions/${encodeURIComponent(id)}/stream`
 export const previewRecognitionCleanup = (scope: CleanupScope) => mediaRequest<CleanupPreview>('POST', '/recognition-records/cleanup/preview', { scope })
 export const startRecognitionCleanup = (scope: CleanupScope, confirmation_token: string, idempotency_key: string) =>

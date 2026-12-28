@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
-import { onBeforeRouteLeave } from 'vue-router'
+import TokenDashboard from './TokenDashboard.vue'
+import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import { getRecognitionSettings, RecognitionAPIError, saveRecognitionCredential, saveRecognitionSettings, testRecognitionOpenAI,
   type RecognitionProbeResult, type RecognitionSettingsResponse, type RecognitionSettingsValue } from '@/api/recognition'
 import { getSchedulerJobs, getTmdbGenres, type SchedulerJob } from '@/api/system'
@@ -18,7 +19,9 @@ const $q = useQuasar()
 const root = ref<HTMLElement>()
 const snapshot = ref<RecognitionSettingsResponse>()
 const draft = ref<RecognitionSettingsValue>()
-const active = ref<SettingsGroup>(props.cacheOnly ? 'cache' : props.cleanupOnly ? 'records' : 'engines')
+const section = useRoute().query.section
+const pricing = ref(false)
+const active = ref<SettingsGroup>(props.cacheOnly ? 'cache' : props.cleanupOnly ? 'records' : section === 'usage' || section === 'records' ? section : 'engines')
 const loading = ref(true), saving = ref(false), conflict = ref(false)
 const error = ref(''), notice = ref('')
 const errors = ref<Record<string, string>>({})
@@ -149,6 +152,7 @@ function durationValidity(field: SettingsField, message: string | null) {
 }
 async function focusField(path: string) {
   const field = fields.value.find(item => item.path === path)
+  if (field?.group === 'usage') pricing.value = true
   if (field) { active.value = field.group; if (field.advanced) expanded.value = true }
   await nextTick()
   const element = [...(root.value?.querySelectorAll<HTMLElement>('[data-field]') || [])].find(item => item.dataset.field === path)
@@ -277,10 +281,12 @@ defineExpose({ confirmLeave, load })
     <q-banner v-if="notice" dense class="settings-notice" role="status">{{ notice }}</q-banner>
     <q-linear-progress v-if="loading" indeterminate class="q-my-md" />
     <template v-if="draft && snapshot">
-      <q-tabs v-if="!cacheOnly && !cleanupOnly" v-model="active" class="recognition-tabs" align="left" active-color="primary" indicator-color="primary" no-caps scrollable>
+      <q-tabs v-if="!cacheOnly && !cleanupOnly" v-model="active" class="recognition-tabs" inline-label align="left" active-color="primary" indicator-color="primary" no-caps scrollable>
         <q-tab v-for="item in settingsGroups" :key="item.value" :name="item.value" :label="item.label" :icon="item.icon" />
       </q-tabs>
-      <div class="recognition-section">
+      <TokenDashboard v-if="active === 'usage'" v-model:editing="pricing" :prices="draft.recognition.pricing" :errors="errors"
+        @price="(key, value) => change(fields.find(f => f.path === 'recognition.pricing.' + key)!, value)" />
+      <div v-else class="recognition-section">
         <div class="section-heading"><h3>{{ group.label }}</h3><p>{{ group.description }}</p></div>
         <div v-if="active === 'engines'" class="baseline-engine"><q-icon name="check_circle" color="positive" size="24px" /><div><strong>Anitopy</strong><span>本地解析，无需网络</span></div><q-badge outline color="positive">始终启用</q-badge></div>
         <q-banner v-if="active === 'execution'" dense class="policy-banner">完整并行执行，不采用渐进早停。各阶段耗时可能重叠，总耗时不能通过相加得出。</q-banner>
@@ -328,7 +334,7 @@ defineExpose({ confirmLeave, load })
         <div v-if="active === 'records'" class="cleanup-policy"><p>下次定时执行：{{ cleanupNext }}。定时任务始终只清理过期或超量历史。</p>
           <RecognitionCleanupActions /><q-btn flat dense color="primary" label="前往定时任务" to="/service" /></div>
       </div>
-      <div class="recognition-savebar"><span>{{ dirty ? '有未保存变更' : '设置已同步' }}</span><div class="row q-gutter-sm"><q-btn flat label="重置变更" :disable="!dirty || busy" @click="apply(snapshot); secretInput = ''; notice = ''" /><q-btn color="primary" unelevated label="保存设置" :loading="saving" :disable="!dirty || busy || loading" @click="save" /></div></div>
+      <div v-if="active !== 'usage' || pricing || dirty" class="recognition-savebar"><span>{{ dirty ? '有未保存变更' : '设置已同步' }}</span><div class="row q-gutter-sm"><q-btn flat label="重置变更" :disable="!dirty || busy" @click="apply(snapshot); secretInput = ''; notice = ''" /><q-btn color="primary" unelevated :label="active === 'usage' ? '保存设置（含价格）' : '保存设置'" :loading="saving" :disable="!dirty || busy || loading" @click="save" /></div></div>
     </template>
   </section>
 </template>
@@ -339,7 +345,7 @@ defineExpose({ confirmLeave, load })
 h2 { margin: 0; font-size: 22px; line-height: 1.4; font-weight: 700; }
 .recognition-heading p, .section-heading p { margin: 6px 0 0; color: var(--text-secondary); line-height: 1.6; }
 .recognition-tabs { background: var(--surface-muted); border-radius: 12px; margin-bottom: 24px; }
-.recognition-tabs :deep(.q-tab) { min-width: 130px; padding: 14px 20px; }
+.recognition-tabs :deep(.q-tab) { min-width: 105px; padding: 10px 14px; }
 .recognition-section { border: 1px solid var(--border-subtle); border-radius: 14px; padding: 24px; background: var(--surface); }
 .section-heading { margin-bottom: 24px; }
 h3 { margin: 0; font-size: 18px; font-weight: 650; }

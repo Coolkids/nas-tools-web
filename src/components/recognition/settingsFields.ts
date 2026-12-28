@@ -1,6 +1,7 @@
+import { rates, validRate } from './tokenBilling'
 import type { RecognitionSettingsValue, SettingsPatch, TimeoutStage } from '@/api/recognition'
 
-export type SettingsGroup = 'engines' | 'execution' | 'matching' | 'cache' | 'records'
+export type SettingsGroup = 'engines' | 'execution' | 'matching' | 'cache' | 'records' | 'usage'
 export interface SettingsField {
   path: string; label: string; group: SettingsGroup
   kind: 'boolean' | 'text' | 'url' | 'integer' | 'number' | 'nullable' | 'select' | 'duration'
@@ -18,9 +19,11 @@ export const settingsGroups = [
   { value: 'execution', label: '并行与超时', icon: 'speed', description: '独立解析和查询并行执行，最终统一校验结果；有限预算取总时限与阶段时限的剩余最小值。' },
   { value: 'matching', label: 'TMDB 与匹配', icon: 'manage_search', description: '限制查询范围，综合名称证据与硬约束选择结果；偏好不会覆盖类型、季集等硬矛盾。' },
   { value: 'cache', label: '缓存策略', icon: 'storage', description: '控制媒体识别缓存的启用状态。' },
-  { value: 'records', label: '记录与清理', icon: 'history', description: '记录范围与清理规则独立。切换记录类型不会删除已有历史。' }
+  { value: 'records', label: '记录与清理', icon: 'history', description: '记录范围与清理规则独立。切换记录类型不会删除已有历史。' },
+  { value: 'usage', label: 'Token 用量', icon: 'bar_chart', description: '' }
 ] as const
 export const settingsFields: SettingsField[] = [
+  ...rates.map(key => field('usage', 'recognition.pricing.' + key, '单价', 'text')),
   field('engines', 'recognition.providers.anitopy_ml.enabled', '启用 Anitopy-ML', 'boolean'),
   field('engines', 'recognition.providers.anitopy_ml.endpoint', 'ML 接口地址', 'url', { provider: 'anitopy_ml', help: '例如 http://127.0.0.1:8000；支持直接填写 /v1/parse。' }),
   field('engines', 'recognition.providers.anitopy_ml.model_revision', 'ML 模型版本', 'text', { provider: 'anitopy_ml', help: '版本变化会更新解析缓存签名。' }),
@@ -102,6 +105,7 @@ export function mergeSettings(latest: RecognitionSettingsValue, patch: SettingsP
   return merged
 }
 export function validateField(field: SettingsField, value: unknown, draft: RecognitionSettingsValue): string | null {
+  if (field.group === 'usage') return value == null || validRate(value) ? null : '请输入非负单价，整数最多 9 位，小数最多 7 位'
   if (value === undefined) return null
   if (field.kind === 'select' && !field.choices?.some(item => item.value === value)) return '请选择有效选项'
   if (field.kind === 'nullable' && value === null) return null
