@@ -79,6 +79,7 @@ async function loadAll(preferredSeason?: number) {
     media.value = response.data
     const seasons = response.data.seasons ?? []
     seasonNumber.value = seasons.find(item => item.number === preferredSeason)?.number ?? seasons.find(item => item.rssid)?.number ?? seasons[0]?.number
+    if (!response.data.tmdbid) return
     if (response.data.actors) persons.value = response.data.actors
     else void loadRelated('people')
     void loadRelated('recommendations')
@@ -123,7 +124,8 @@ onBeforeUnmount(() => { generation += 1 })
             <span v-if="media.fav === '2'">已下载</span>
             <span v-if="media.runtime">{{ media.runtime }}</span>
             <span v-if="media.genres">{{ media.genres }}</span>
-            <span>TMDB {{ media.tmdbid }}</span>
+            <span v-if="media.tmdbid">TMDB {{ media.tmdbid }}</span>
+            <span v-else>豆瓣 {{ media.douban_id }} · 暂未匹配到 TMDB</span>
           </div>
         </div>
         <div class="hero-controls">
@@ -134,7 +136,7 @@ onBeforeUnmount(() => { generation += 1 })
           </div>
           <div class="hero-actions">
             <q-btn color="primary" unelevated :icon="subscription ? 'edit' : 'bookmark_add'" :label="subscription ? '编辑订阅' : '添加订阅'" @click="rssDialogVisible = true" />
-            <q-btn outline color="primary" icon="search" label="搜索资源" :to="{ path: '/search', query: { q: media.title, tmdbid: String(media.tmdbid), media_type: mediaType } }" />
+            <q-btn outline color="primary" icon="search" label="搜索资源" :to="{ path: '/search', query: { q: media.title, tmdbid: media.tmdbid ? String(media.tmdbid) : undefined, media_type: mediaType } }" />
           </div>
         </div>
       </section>
@@ -144,8 +146,8 @@ onBeforeUnmount(() => { generation += 1 })
         <q-card v-if="media.fact?.length" flat bordered class="info-card"><q-card-section><h2 class="section-title">发布信息</h2><div class="fact-list"><div v-for="(fact, index) in media.fact" :key="index" class="fact-row"><span>{{ Object.keys(fact)[0] }}</span><strong>{{ Object.values(fact)[0] }}</strong></div></div></q-card-section></q-card>
       </div>
 
-      <section class="content-section"><div class="section-heading"><h2 class="section-title">演员阵容</h2><span v-if="persons.length" class="section-count">{{ persons.length }} 人</span></div><div v-if="loadingPerson" class="section-state"><q-spinner-dots color="primary" size="28px" /><span>加载中…</span></div><div v-else-if="personError" class="section-state"><q-icon name="error_outline" color="negative" size="28px" /><span>{{ personError }}</span><q-btn flat label="重试" @click="loadRelated('people')" /></div><div v-else-if="!persons.length" class="section-state"><q-icon name="group" color="grey-5" size="32px" /><span>暂无演员信息</span></div><div v-else class="person-grid"><PersonCard v-for="person in persons" :key="person.credit_id || person.id" :person-id="person.id" :image="person.image" :name="person.name" :role="person.role" /></div></section>
-      <section class="content-section"><div class="section-heading"><h2 class="section-title">推荐影片</h2><span v-if="recommendations.length" class="section-count">{{ recommendations.length }} 部</span></div><div v-if="loadingRec" class="section-state"><q-spinner-dots color="primary" size="28px" /><span>加载中…</span></div><div v-else-if="recError" class="section-state"><q-icon name="error_outline" color="negative" size="28px" /><span>{{ recError }}</span><q-btn flat label="重试" @click="loadRelated('recommendations')" /></div><div v-else-if="!recommendations.length" class="section-state"><q-icon name="movie_filter" color="grey-5" size="32px" /><span>暂无推荐</span></div><div v-else class="media-grid"><MediaCard v-for="(item, index) in recommendations" :key="`${item.id}-${index}`" :tmdb-id="item.id" :title="item.title" :image="proxyDoubanImage(item.image)" :fav="item.fav" :vote="item.vote" :year="item.year" :overview="item.overview" :date="item.date" :media-type="item.type" :res-type="item.media_type" show-sub="1" @fav-change="item.fav = $event" /></div></section>
+      <section v-if="media.tmdbid" class="content-section"><div class="section-heading"><h2 class="section-title">演员阵容</h2><span v-if="persons.length" class="section-count">{{ persons.length }} 人</span></div><div v-if="loadingPerson" class="section-state"><q-spinner-dots color="primary" size="28px" /><span>加载中…</span></div><div v-else-if="personError" class="section-state"><q-icon name="error_outline" color="negative" size="28px" /><span>{{ personError }}</span><q-btn flat label="重试" @click="loadRelated('people')" /></div><div v-else-if="!persons.length" class="section-state"><q-icon name="group" color="grey-5" size="32px" /><span>暂无演员信息</span></div><div v-else class="person-grid"><PersonCard v-for="person in persons" :key="person.credit_id || person.id" :person-id="person.id" :image="person.image" :name="person.name" :role="person.role" /></div></section>
+      <section v-if="media.tmdbid" class="content-section"><div class="section-heading"><h2 class="section-title">推荐影片</h2><span v-if="recommendations.length" class="section-count">{{ recommendations.length }} 部</span></div><div v-if="loadingRec" class="section-state"><q-spinner-dots color="primary" size="28px" /><span>加载中…</span></div><div v-else-if="recError" class="section-state"><q-icon name="error_outline" color="negative" size="28px" /><span>{{ recError }}</span><q-btn flat label="重试" @click="loadRelated('recommendations')" /></div><div v-else-if="!recommendations.length" class="section-state"><q-icon name="movie_filter" color="grey-5" size="32px" /><span>暂无推荐</span></div><div v-else class="media-grid"><MediaCard v-for="(item, index) in recommendations" :key="`${item.id}-${index}`" :tmdb-id="item.id" :title="item.title" :image="proxyDoubanImage(item.image)" :fav="item.fav" :vote="item.vote" :year="item.year" :overview="item.overview" :date="item.date" :media-type="item.type" :res-type="item.media_type" show-sub="1" @fav-change="item.fav = $event" /></div></section>
     </template>
 
     <AddRssMediaDialog v-model="rssDialogVisible" :type="mediaType" :rssid="subscription || undefined"
