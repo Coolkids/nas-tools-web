@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import type { QTableColumn } from 'quasar'
-import PageHeader from '@/components/PageHeader.vue'
+
 import NameTestResult from '@/components/NameTestResult.vue'
 import RecognitionSettingsPanel from '@/components/recognition/RecognitionSettingsPanel.vue'
 import RecognitionCleanupActions from '@/components/recognition/RecognitionCleanupActions.vue'
@@ -31,6 +31,7 @@ interface ServiceItem {
   name: string
   type: 'scheduler' | 'manual'
   interval: string
+  retention?: string
   state: boolean
   editable?: ScheduleEditorId
 }
@@ -80,18 +81,33 @@ const scheduleForm = ref({
   maxRecords: 200
 })
 
-const runningCount = computed(() => services.value.filter((service) => service.state).length)
-const schedulerCount = computed(() => services.value.filter((service) => service.type === 'scheduler').length)
-const manualCount = computed(() => services.value.filter((service) => service.type === 'manual').length)
-const columns: QTableColumn<ServiceItem>[] = [
-  { name: 'name', label: '名称', field: 'name', align: 'left', sortable: true },
-  { name: 'type', label: '类型', field: 'type', align: 'left' },
-  { name: 'state', label: '状态', field: 'state', align: 'left' },
-  { name: 'interval', label: '执行策略', field: 'interval', align: 'left',
-    style: 'white-space: normal; min-width: 180px; max-width: 280px' },
-  { name: 'nextRun', label: '下一次执行时间', field: nextExecutionLabel, align: 'left' },
-  { name: 'actions', label: '操作', field: 'id', align: 'right' }
-]
+const group = ref<ServiceItem['type']>('scheduler')
+const manual = computed(() => group.value === 'manual')
+const scheduled = computed(() => services.value.filter(item => item.type === 'scheduler'))
+const enabledCount = computed(() => scheduled.value.filter(item => item.state).length)
+const sort = ref<'ascending' | 'descending' | 'none'>('none')
+const rows = computed(() => {
+  const list = services.value.map(item => ({
+    item,
+    next: nextExecutionLabel(item),
+    settings: isCleanupEditor(item.editable) ? '清理设置' : '周期设置'
+  }))
+  if (sort.value === 'none') return list
+  const direction = sort.value === 'ascending' ? 1 : -1
+  return list.sort((a, b) => direction * a.item.name.localeCompare(b.item.name, 'zh-CN'))
+})
+
+function toggleSort() {
+  sort.value = sort.value === 'none' ? 'ascending' : sort.value === 'ascending' ? 'descending' : 'none'
+}
+
+const icons: Record<string, string> = {
+  subscribe_search_all: 'rss_feed', database_statistics: 'storage', recognition_record_cleanup: 'theaters',
+  transfer_history_cleanup: 'history', subscription_history_cleanup: 'bookmark_border',
+  download_history_cleanup: 'file_download', pttransfer: 'swap_horiz', autoremovetorrents: 'delete_outline',
+  sync: 'folder_open', douban: 'favorite_border', blacklist: 'swap_horiz', rsshistory: 'rss_feed',
+  search_history_cleanup: 'search', recognition_record_manual_cleanup: 'theaters'
+}
 
 function asDigit(value: unknown): number | null {
   const stringValue = String(value ?? '').trim()
@@ -101,7 +117,7 @@ function asDigit(value: unknown): number | null {
 
 function nextExecutionLabel(service: ServiceItem): string {
   if (service.type === 'manual') return '手动执行'
-  if (service.id === 'sync') return '实时监控'
+  if (service.id === 'sync') return '—'
   if (scheduleError.value) return '读取失败'
   if (schedulesLoading.value && !schedulerJobs.value.length) return '读取中…'
   const jobs = schedulerJobs.value.filter(job => service.id === 'autoremovetorrents'
@@ -112,11 +128,20 @@ function nextExecutionLabel(service: ServiceItem): string {
   if (!times.length) return '已暂停'
   const next = new Date(Math.min(...times))
   if (!Number.isFinite(next.getTime())) return '暂不可用'
-  const options: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }
-  if (schedulerTimezone.value) options.timeZone = schedulerTimezone.value
+  const timeZone = schedulerTimezone.value || undefined
   try {
-    return next.toLocaleString('zh-CN', options)
+    const date = new Intl.DateTimeFormat('zh-CN', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+    // 按调度时区的日历日期比较，避免夏令时切换影响明天的判断。
+    const calendarDay = (value: Date) => {
+      const parts = date.formatToParts(value)
+      const part = (type: string) => Number(parts.find(entry => entry.type === type)?.value)
+      return Date.UTC(part('year'), part('month') - 1, part('day'))
+    }
+    const days = (calendarDay(next) - calendarDay(new Date())) / 86400000
+    const label = days === 0 ? '今天' : days === 1 ? '明天' : date.format(next)
+    return label + ' ' + next.toLocaleTimeString('zh-CN', {
+      timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit'
+    })
   } catch {
     return next.toLocaleString('zh-CN')
   }
@@ -222,7 +247,7 @@ function buildServices(config: AppConfig): ServiceItem[] {
   list.push({ id: 'database_statistics', name: '数据库精确统计', type: 'scheduler', editable: 'database-statistics',
     interval: `每 ${statistics.value} ${statistics.unit === 'day' ? '天' : '小时'}`, state: statistics.enabled })
   const cleanupEnabled = Boolean(cleanup.enabled)
-  list.push({ id: 'recognition_record_cleanup', name: '清理过期媒体识别记录', type: 'scheduler', editable: 'recognition-cleanup', interval: `每 ${recognitionSchedule.intervalHours} 小时，保留 ${retentionLabel(recognitionSchedule.retentionValue, recognitionSchedule.retentionUnit)}，上限 ${recognitionSchedule.maxRecords} 条`, state: cleanupEnabled })
+  list.push({ id: 'recognition_record_cleanup', name: '清理过期媒体识别记录', type: 'scheduler', editable: 'recognition-cleanup', interval: `每 ${recognitionSchedule.intervalHours} 小时`, retention: `保留 ${retentionLabel(recognitionSchedule.retentionValue, recognitionSchedule.retentionUnit)}，上限 ${recognitionSchedule.maxRecords} 条`, state: cleanupEnabled })
   const history = (config.history || {}) as Record<string, unknown>
   const historyCleanup = (history.cleanup || {}) as Record<string, unknown>
   const cleanupServices = [
@@ -238,18 +263,18 @@ function buildServices(config: AppConfig): ServiceItem[] {
       name: item.name,
       type: 'scheduler',
       editable: item.editor,
-      interval: `每 ${schedule.intervalHours} 小时，保留 ${retentionLabel(schedule.retentionValue, schedule.retentionUnit)}，上限 ${schedule.maxRecords} 条`,
+      interval: `每 ${schedule.intervalHours} 小时`, retention: `保留 ${retentionLabel(schedule.retentionValue, schedule.retentionUnit)}，上限 ${schedule.maxRecords} 条`,
       state: Boolean(settings.enabled)
     })
   }
   const monitor = !!pt.pt_monitor
-  list.push({ id: 'pttransfer', name: '下载文件转移', type: 'scheduler', interval: monitor ? '5 分钟' : '未启用', state: monitor })
+  list.push({ id: 'pttransfer', name: '下载文件转移', type: 'scheduler', interval: monitor ? '每 5 分钟' : '未启用', state: monitor })
   list.push({ id: 'autoremovetorrents', name: '自动删种', type: 'scheduler', interval: '需配置删种任务', state: false })
   list.push({ id: 'sync', name: '目录同步', type: 'scheduler', interval: '实时监控', state: true })
   const doubanInterval = douban.interval
-  list.push({ id: 'douban', name: '豆瓣想看', type: 'scheduler', interval: doubanInterval ? `${doubanInterval} 小时` : '未启用', state: !!doubanInterval })
-  list.push({ id: 'blacklist', name: '清理转移缓存', type: 'manual', interval: '手动', state: false })
-  list.push({ id: 'rsshistory', name: '清理RSS缓存', type: 'manual', interval: '手动', state: false })
+  list.push({ id: 'douban', name: '豆瓣想看', type: 'scheduler', interval: doubanInterval ? `每 ${doubanInterval} 小时` : '未启用', state: !!doubanInterval })
+  list.push({ id: 'blacklist', name: '清理转移缓存', type: 'manual', interval: '清理后允许已转移的文件重新转移', state: false })
+  list.push({ id: 'rsshistory', name: '清理RSS缓存', type: 'manual', interval: '清理后可能重新下载已订阅但未入库的资源', state: false })
   list.push({ id: 'search_history_cleanup', name: '手动清理资源搜索记录', type: 'manual',
     interval: '清理历史任务及结果，保留运行中或排队中的任务', state: false })
   return list
@@ -426,8 +451,10 @@ function openNameTest() {
 }
 
 async function doNameTest() {
-  const name = nameTestInput.value.trim()
+  const name = nameTestInput.value?.trim()
   if (!name) { modal.warning('请输入资源名称'); return }
+  nameTestVisible.value = true
+  if (nameTestLoading.value && nameTestSubmitted.value === name) return
   nameTestLoading.value = true
   nameTestSubmitted.value = name
   nameTestResult.value = null
@@ -441,7 +468,7 @@ async function doNameTest() {
     if (requestId !== nameTestRequest) return
     nameTestResult.value = { name: error instanceof Error ? error.message : '识别失败' }
   } finally {
-    nameTestLoading.value = false
+    if (requestId === nameTestRequest) nameTestLoading.value = false
   }
 }
 
@@ -490,9 +517,18 @@ onUnmounted(() => {
 
 <template>
   <div class="page-shell service">
-    <PageHeader title="服务与工具" description="定时任务、缓存维护和连通性诊断">
-      <template #actions><q-btn outline icon="refresh" label="刷新" :loading="loading" @click="load" /></template>
-    </PageHeader>
+    <header class="service-header">
+      <h1>服务与工具</h1>
+      <div class="header-tools">
+        <q-btn unelevated icon="monitor_heart" aria-label="网络连通性测试" @click="openNetTest">
+          网络<span class="wide">连通性</span>测试
+        </q-btn>
+        <q-btn unelevated icon="refresh" aria-label="刷新" :loading="loading" @click="load">
+          <span class="wide">刷新</span>
+        </q-btn>
+      </div>
+      <p>共 {{ services.length }} 项服务　·　{{ enabledCount }} 项定时任务已启用</p>
+    </header>
 
     <q-banner v-if="loadError" class="q-mb-md" rounded inline-actions dense>
       <template #avatar><q-icon name="error_outline" color="negative" /></template>
@@ -504,29 +540,79 @@ onUnmounted(() => {
       <template #action><q-btn flat color="primary" label="重试执行时间" :loading="schedulesLoading" @click="loadSchedules" /></template>
     </q-banner>
 
-    <div class="stat-grid">
-      <q-card flat bordered class="stat-card"><q-icon name="construction" color="primary" size="32px" /><div><div class="stat-label">服务总数</div><div class="stat-value">{{ services.length }}</div></div></q-card>
-      <q-card flat bordered class="stat-card"><q-icon name="play_circle" color="positive" size="32px" /><div><div class="stat-label">运行中</div><div class="stat-value">{{ runningCount }}</div></div></q-card>
-      <q-card flat bordered class="stat-card"><q-icon name="schedule" color="warning" size="32px" /><div><div class="stat-label">定时任务</div><div class="stat-value">{{ schedulerCount }}</div></div></q-card>
-      <q-card flat bordered class="stat-card"><q-icon name="cleaning_services" color="negative" size="32px" /><div><div class="stat-label">手动操作</div><div class="stat-value">{{ manualCount }}</div></div></q-card>
-    </div>
+    <section class="recognition">
+      <h2>
+        <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--q-primary)" stroke-width="2" stroke-linecap="round">
+          <path d="M3 8V4h5m8 0h5v4m0 8v4h-5m-8 0H3v-4M8 10V8h8v2m-4-2v8m-2 0h4" />
+        </svg>
+        名称识别测试
+      </h2>
+      <form class="quick-test" @submit.prevent="doNameTest">
+        <q-input v-model="nameTestInput" borderless dense clearable aria-label="资源名称"
+          placeholder="输入或粘贴种子名、文件名" enterkeyhint="search" autocomplete="off">
+          <template #prepend><q-icon name="search" size="21px" /></template>
+        </q-input>
+        <q-btn unelevated color="primary" type="submit" :loading="nameTestLoading && nameTestVisible">
+          开始识别<q-icon class="wide" name="keyboard_return" size="18px" />
+        </q-btn>
+      </form>
+    </section>
 
-    <q-card flat bordered class="content-card">
-      <q-card-section class="row items-center q-py-sm"><div><div class="text-subtitle1 text-weight-medium">服务列表</div><div class="text-caption text-secondary">执行时间时区：{{ schedulerTimezone || '浏览器本地' }} · 每 30 秒更新</div></div><q-space /><q-spinner-dots v-if="loading" color="primary" size="20px" /></q-card-section>
-      <q-separator />
-      <q-table v-if="!$q.screen.lt.sm" flat :rows="services" :columns="columns" row-key="id" :loading="loading" hide-pagination :rows-per-page-options="[0]" no-data-label="没有开启任何后台服务">
-        <template #body-cell-type="slotProps"><q-td :props="slotProps"><q-badge outline :color="slotProps.row.type === 'scheduler' ? 'primary' : 'grey-7'" :label="slotProps.row.type === 'scheduler' ? '定时任务' : '手动操作'" /></q-td></template>
-        <template #body-cell-state="slotProps"><q-td :props="slotProps"><q-badge :color="slotProps.row.state ? 'positive' : 'grey-6'" :label="slotProps.row.state ? 'ON' : 'OFF'" /></q-td></template>
-        <template #body-cell-actions="slotProps"><q-td :props="slotProps"><RecognitionCleanupActions v-if="slotProps.row.id === 'recognition_record_manual_cleanup'" compact @completed="load" /><template v-else><q-btn v-if="slotProps.row.editable" flat dense color="primary" icon="edit" :label="isCleanupEditor(slotProps.row.editable) ? '清理设置' : '周期设置'" @click="openScheduleEditor(slotProps.row)" /><q-btn flat dense :color="slotProps.row.type === 'manual' ? 'negative' : 'primary'" :icon="slotProps.row.type === 'manual' ? 'delete' : 'play_arrow'" :label="slotProps.row.type === 'manual' ? '清理' : '运行'" :loading="actionBusy === slotProps.row.id" @click="runService(slotProps.row)" /></template></q-td></template>
-      </q-table>
-      <div v-else class="mobile-service-list">
-        <q-card v-for="service in services" :key="service.id" flat bordered class="service-item">
-          <q-card-section class="row items-center q-gutter-sm"><q-icon :name="service.type === 'manual' ? 'cleaning_services' : 'schedule'" :color="service.state ? 'positive' : 'grey-6'" size="26px" /><div class="col"><div class="text-subtitle1 text-weight-medium">{{ service.name }}</div><div class="row items-center q-gutter-xs q-mt-xs"><q-badge outline :color="service.type === 'scheduler' ? 'primary' : 'grey-7'" :label="service.type === 'scheduler' ? '定时任务' : '手动操作'" /><span class="text-caption text-secondary">{{ service.interval }}</span></div></div><q-badge :color="service.state ? 'positive' : 'grey-6'" :label="service.state ? 'ON' : 'OFF'" /></q-card-section>
-          <q-card-section v-if="service.type === 'scheduler'" class="q-pt-none text-caption text-secondary">下一次执行{{ service.id === 'autoremovetorrents' ? '（最早任务）' : '' }}：{{ nextExecutionLabel(service) }}</q-card-section>
-          <q-separator /><q-card-actions align="right"><RecognitionCleanupActions v-if="service.id === 'recognition_record_manual_cleanup'" compact @completed="load" /><template v-else><q-btn v-if="service.editable" flat color="primary" icon="edit" :label="isCleanupEditor(service.editable) ? '清理设置' : '周期设置'" @click="openScheduleEditor(service)" /><q-btn flat :color="service.type === 'manual' ? 'negative' : 'primary'" :icon="service.type === 'manual' ? 'delete' : 'play_arrow'" :label="service.type === 'manual' ? '清理' : '立即运行'" :loading="actionBusy === service.id" @click="runService(service)" /></template></q-card-actions>
-        </q-card>
+    <section class="tasks" aria-label="服务列表">
+      <div class="groups" role="group" aria-label="服务类型">
+        <button type="button" :aria-pressed="!manual" @click="group = 'scheduler'">
+          定时任务 <span>{{ scheduled.length }}</span>
+        </button>
+        <button type="button" :aria-pressed="manual" @click="group = 'manual'">
+          手动操作 <span>{{ services.length - scheduled.length }}</span>
+        </button>
       </div>
-    </q-card>
+      <span v-if="!manual" class="timezone">
+        <q-icon name="language" size="16px" /> {{ schedulerTimezone || '浏览器本地' }}　|　每 30 秒更新
+      </span>
+      <q-linear-progress v-if="loading" indeterminate />
+      <table :class="{ manual }">
+        <thead>
+          <tr>
+            <th scope="col" :aria-sort="sort">
+              <button type="button" @click="toggleSort">
+                {{ manual ? '操作名称' : '任务名称' }}
+                <q-icon v-if="sort !== 'none'" :name="sort === 'ascending' ? 'arrow_upward' : 'arrow_downward'" />
+              </button>
+            </th>
+            <th v-if="!manual" scope="col">状态</th>
+            <th scope="col">{{ manual ? '清理范围' : '执行策略' }}</th>
+            <th v-if="!manual" scope="col">下次执行</th>
+            <th scope="col">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="{ item, next, settings } in rows" v-show="item.type === group" :key="item.id">
+            <th scope="row">
+              <div class="task-name"><q-icon :name="icons[item.id]" :class="item.id" />{{ item.name }}</div>
+            </th>
+            <td v-if="item.type === 'scheduler'" class="status">
+              <span :class="{ enabled: item.state }">{{ item.state ? '已启用' : '未启用' }}</span>
+            </td>
+            <td class="policy">{{ item.interval }}<span v-if="item.retention"> · {{ item.retention }}</span></td>
+            <td v-if="item.type === 'scheduler'" class="next"
+              :class="{ unscheduled: next === '—' || next === '未启用' }">
+              <span class="mobile-label">下次执行 </span>
+              <span v-if="item.id === 'autoremovetorrents' && item.state">最早 </span>{{ next }}
+            </td>
+            <td class="actions">
+              <RecognitionCleanupActions v-if="item.id === 'recognition_record_manual_cleanup'" compact @completed="load" />
+              <div v-else class="task-buttons">
+                <q-btn v-if="item.editable" flat dense icon="tune" :aria-label="item.name + settings"
+                  @click="openScheduleEditor(item)"><span>{{ settings }}</span></q-btn>
+                <q-btn flat dense class="run" :icon="manual ? 'delete_outline' : 'play_arrow'"
+                  :label="manual ? '清理' : '运行'" :loading="actionBusy === item.id" @click="runService(item)" />
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
 
     <q-dialog v-model="scheduleDialog" :maximized="$q.screen.lt.sm" persistent>
       <q-card class="tool-dialog schedule-dialog">
@@ -558,20 +644,21 @@ onUnmounted(() => {
       </q-card>
     </q-dialog>
 
-    <q-card flat bordered class="content-card">
-      <q-card-section class="row items-center"><div><div class="text-subtitle1 text-weight-medium">测试工具</div><div class="text-caption text-secondary q-mt-xs">诊断名称识别与外部服务网络连通性</div></div></q-card-section>
-      <q-separator /><q-card-section class="row q-gutter-sm"><q-btn outline icon="manage_search" label="名称识别测试" @click="openNameTest" /><q-btn outline icon="lan" label="网络连通性测试" @click="openNetTest" /></q-card-section>
-    </q-card>
-
     <q-dialog v-model="nameTestVisible" :maximized="$q.screen.lt.sm" :full-width="!$q.screen.lt.sm">
       <q-card class="tool-dialog name-test-dialog">
         <q-card-section class="row items-center"><div class="text-h6">名称识别测试</div><q-space /><q-btn flat round dense icon="close" aria-label="关闭" v-close-popup /></q-card-section><q-separator />
         <q-card-section class="name-test-dialog-body">
-          <q-input v-model="nameTestInput" outlined clearable autofocus label="资源名称" placeholder="输入种子名或文件名" :loading="nameTestLoading" @keyup.enter="doNameTest"><template #prepend><q-icon name="search" /></template></q-input>
+          <form class="dialog-test" @submit.prevent="doNameTest">
+            <q-input v-model="nameTestInput" outlined clearable autofocus label="资源名称"
+              placeholder="输入种子名或文件名" enterkeyhint="search" autocomplete="off">
+              <template #prepend><q-icon name="search" /></template>
+            </q-input>
+            <q-btn unelevated color="primary" type="submit" label="识别" :loading="nameTestLoading" />
+          </form>
           <NameTestResult v-if="nameTestResult" :result="nameTestResult" :input="nameTestSubmitted" />
           <div v-else-if="!nameTestLoading" class="name-test-empty"><q-icon name="manage_search" size="42px" color="grey-5" /><div>输入种子名或文件名，查看识别结果</div></div>
         </q-card-section>
-        <q-separator /><q-card-actions align="right" class="dialog-actions"><q-btn flat label="关闭" v-close-popup /><q-btn color="primary" unelevated :loading="nameTestLoading" :label="nameTestSubmitted ? '重新识别' : '开始识别'" @click="doNameTest" /></q-card-actions>
+        <q-separator /><q-card-actions align="right" class="dialog-actions"><q-btn flat label="关闭" v-close-popup /></q-card-actions>
       </q-card>
     </q-dialog>
 
@@ -605,14 +692,136 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.service { max-width: 1600px; margin: 0 auto; }
-.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
-.stat-card { display: flex; align-items: center; gap: 14px; padding: 18px; border-radius: 12px; }
-.stat-label { color: var(--text-secondary); font-size: 12px; }
-.stat-value { margin-top: 3px; color: var(--text-primary); font-size: 24px; font-weight: 700; }
-.content-card { margin-bottom: 16px; overflow: hidden; }
-.mobile-service-list { display: grid; gap: 10px; padding: 12px; }
-.service-item { border-radius: 12px; }
+:global(.app-page-container:has(.app-main > .service)) { background: light-dark(#f5f7fb, #141922); }
+.service {
+  max-width: 1600px;
+  margin: 0 auto;
+  container: services / inline-size;
+  --muted: light-dark(#647289, #afbdd2);
+  --rule: light-dark(#e7ebf2, #343f50);
+  --edge: light-dark(#cfddf6, #455b80);
+  --soft: light-dark(#f8f9fc, #222c3b);
+  font-variant-numeric: tabular-nums;
+}
+.service-header { display: grid; grid-template-columns: 1fr auto; align-items: center; margin-bottom: 20px; }
+.service-header h1 { margin: 0; font-size: clamp(24px, 2.3cqi, 32px); font-weight: 700; line-height: 1.3; }
+.service-header p { grid-area: 2 / 1; margin: 5px 0 0; font-size: 13px; color: var(--muted); }
+.header-tools, .task-buttons { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
+.header-tools { grid-area: 1 / 2 / 3 / 3; }
+.header-tools .q-btn { border-radius: 10px; border: 1px solid var(--rule); background: var(--surface); min-height: 40px; }
+.header-tools :deep(.q-icon), .task-buttons :deep(.q-icon) { font-size: 18px; margin-right: 6px; }
+.recognition, .tasks { border-radius: 16px; box-shadow: 0 3px 10px #28426a0a; }
+.recognition {
+  padding: 20px 26px 23px;
+  background: linear-gradient(110deg, light-dark(#f0f5ff,#202e48), light-dark(#ddecff,#203b5e) 78%, light-dark(#e6e6ff,#2a325c));
+  border: 1px solid var(--edge);
+  position: relative;
+}
+.recognition::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(#6388dc40 1px, transparent 1.2px) 0 0 / 14px 14px;
+  mask-image: linear-gradient(90deg, transparent 45%, black);
+}
+.recognition h2 { margin: 0 0 13px; display: flex; gap: 10px; align-items: center; font-size: 20px; font-weight: 700; line-height: 1.45; }
+.quick-test, .dialog-test { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; }
+.quick-test { position: relative; padding: 5px 5px 5px 16px; }
+.quick-test, .tasks { border: 1px solid var(--rule); background: var(--surface); }
+.quick-test { border-color: var(--edge); border-radius: 13px; box-shadow: 0 3px 9px #2f5bba0c; }
+.quick-test:focus-within { outline: 2px solid var(--q-primary); }
+.quick-test :deep(input), .dialog-test :deep(input) { font-size: 16px; }
+.quick-test :deep(input::placeholder) { color: var(--muted); opacity: 1; font-size: 15px; }
+.quick-test .q-btn { padding: 0 22px; min-height: 42px; font-size: 15px; font-weight: 600; border-radius: 9px; }
+.quick-test .wide { margin-left: 10px; }
+.dialog-test { margin-bottom: 16px; }
+.dialog-test .q-field, .quick-test .q-field { min-width: 0; }
+@media (pointer: coarse) {
+  .header-tools .q-btn, .task-buttons .q-btn { min-height: 44px; min-width: 44px; }
+}
+.dialog-test .q-btn { border-radius: 8px; min-width: 68px; }
+.tasks { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; margin-top: 20px; overflow: hidden; }
+.groups { display: flex; gap: 30px; padding-left: 26px; }
+.groups button, thead button { border: none; background: transparent; font: inherit; color: inherit; padding: 0; cursor: pointer; min-height: 28px; }
+.groups button { display: flex; align-items: center; gap: 8px; color: var(--muted); min-height: 62px; font-size: 16px; }
+.groups button[aria-pressed=true] { color: var(--q-primary); box-shadow: inset 0 -3px currentColor; font-weight: 600; }
+.groups span, .status span { display: inline-flex; align-items: center; gap: 6px; border-radius: 7px; font-size: 12px; line-height: 20px; padding: 1px 8px; background: var(--soft); color: var(--muted); }
+.groups [aria-pressed=true] span, .run { background: var(--primary-soft); color: var(--q-primary); }
+.timezone { padding-right: 26px; font-size: 13px; color: var(--muted); }
+.tasks table, .tasks .q-linear-progress { grid-column: 1/-1; }
+.tasks table { min-width: 0; width: 100%; border-collapse: collapse; text-align: left; }
+th, td { border-top: 1px solid var(--rule); padding: 6px 10px; height: 49px; }
+th { font-weight: 500; }
+thead th { height: 41px; font-size: 13px; color: var(--muted); background: var(--soft); }
+th:first-child { padding-left: 26px; width: 24%; }
+th:last-child, .actions { text-align: right; padding-right: 26px; }
+.task-name { display: flex; gap: 11px; align-items: center; }
+.task-name .q-icon { flex: none; font-size: 18px; padding: 7px; box-sizing: content-box; border-radius: 9px; color: var(--q-primary); background: color-mix(in srgb, currentColor 10%, transparent); }
+.task-name [class*="_cleanup"] { color: light-dark(#7953cc,#beabff); }
+.task-name .database_statistics, .task-name .douban { color: light-dark(#078e89,#58d3ca); }
+.task-name .autoremovetorrents { color: var(--muted); }
+.task-name .sync { color: light-dark(#ce771a,#fbb257); }
+.status { width: 12%; }
+.status span { white-space: nowrap; }
+.status span::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
+.status .enabled { color: light-dark(#078054,#63deb3); background: light-dark(#e9f8f1,#183c32); }
+.policy span, .mobile-label { font-size: 13px; color: var(--muted); }
+.next { width: 17%; }
+.mobile-label { display: none; }
+.task-buttons .q-btn { flex: none; white-space: nowrap; min-height: 32px; font-size: 13px; border-radius: 8px; }
+.task-buttons .run { padding-inline: 11px; }
+.manual .run { color: light-dark(#bb324f,#ff92a4); background: light-dark(#fff0f3,#482633); }
+@container services (width < 1080px) {
+  .policy span { display: block; }
+  th:first-child { width: 28%; padding-left: 16px; }
+  th:last-child, .actions { padding-right: 16px; }
+  th, td { padding-inline: 6px; font-size: 13px; }
+  .task-buttons span { display: none; }
+  .task-buttons :deep(.q-icon) { margin: 0; }
+  .task-buttons .q-btn:first-child:not(.run) { width: 40px; }
+  .groups { padding-left: 16px; }
+  .timezone { padding-right: 16px; }
+}
+@container services (width < 720px) {
+  .service-header { margin-bottom: 15px; }
+  .service-header h1 { font-size: 23px; }
+  .service-header p { grid-column: 1/-1; font-size: 12px; }
+  .header-tools { grid-row: 1; gap: 6px; }
+  .header-tools .q-btn { min-height: 44px; min-width: 44px; padding: 0 8px; font-size: 13px; }
+  .header-tools .q-btn:last-child :deep(.q-icon) { margin: 0; }
+  .header-tools .wide, .quick-test .wide { display: none; }
+  .recognition { padding: 16px; }
+  .recognition h2 { font-size: 18px; }
+  .quick-test { grid-template-columns: minmax(0,1fr); background: none; border: 0; box-shadow: none; padding: 0; }
+  .quick-test:focus-within { outline: none; }
+  .quick-test .q-field { border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); padding: 3px 12px; }
+  .quick-test .q-field:focus-within { outline: 2px solid var(--q-primary); }
+  .quick-test .q-btn { min-height: 46px; }
+  .tasks { display: flex; flex-direction: column; align-items: stretch; margin-top: 16px; }
+  .timezone { order: 1; text-align: center; padding: 14px 0; border-top: 1px solid var(--rule); font-size: 12px; }
+  .groups { gap: 22px; }
+  .groups button { min-height: 55px; font-size: 15px; }
+  .tasks table, tbody { display: block; }
+  thead { display: none; }
+  tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 5px; align-items: center; padding: 14px 15px 10px; border-top: 1px solid var(--rule); }
+  .tasks tr > * { display: block; width: auto; height: auto; padding: 0; border: 0; }
+  .task-name { font-weight: 600; font-size: 15px; gap: 8px; }
+  .task-name .q-icon { padding: 6px; font-size: 16px; }
+  .status { justify-self: end; }
+  .manual th, .policy, .manual .actions { grid-column: 1/-1; }
+  .policy, .next { color: var(--muted); font-size: 12.5px; }
+  .policy span, .mobile-label { display: inline; font-size: inherit; }
+  .next.unscheduled { display: none; }
+  tr:has(.unscheduled) .policy { grid-column: 1; }
+  .task-buttons { gap: 4px; }
+  .task-buttons .q-btn, .actions :deep(.cleanup-actions .q-btn) { min-height: 44px; min-width: 44px; }
+}
+@container services (width < 350px) {
+  .header-tools .q-btn:first-child :deep(.q-icon) { display: none; }
+  .groups { gap: 14px; padding-left: 10px; }
+  .groups button { font-size: 14px; gap: 4px; }
+  .task-name { font-size: 13px; }
+  .mobile-label { display: none; }
+}
+
 .tool-dialog { width: min(680px, calc(100vw - 32px)); max-width: none; border-radius: 16px; }
 .name-test-dialog { width: min(920px, calc(100vw - 32px)); }
 .network-dialog { width: min(760px, calc(100vw - 32px)); }
@@ -620,11 +829,9 @@ onUnmounted(() => {
 .name-test-empty { display: grid; justify-items: center; gap: 8px; padding: 48px 16px; color: var(--text-secondary); text-align: center; }
 .dialog-actions { gap: 8px; }
 .network-mobile-list { display: none; }
-@media (max-width: 900px) { .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 599px) {
-  .stat-grid { gap: 8px; }
-  .stat-card { padding: 14px; }
-  .stat-value { font-size: 21px; }
+  .name-test-dialog { display: flex; flex-direction: column; }
+  .dialog-test { gap: 8px; }
   .tool-dialog { width: 100%; min-height: 100dvh; border-radius: 0; }
   .name-test-dialog-body { max-height: none; flex: 1; overflow-y: auto; }
   .dialog-actions { position: sticky; bottom: 0; padding: 10px 16px calc(10px + var(--safe-bottom)); background: var(--surface); }
