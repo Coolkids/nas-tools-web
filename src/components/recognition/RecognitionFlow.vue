@@ -49,6 +49,7 @@ async function fit() { await nextTick(); await fitView({ padding: .18 }) }
       <q-btn flat dense color="primary" :icon="zoom?'list':'zoom_in'" :label="zoom?'步骤视图':'缩放视图'" @click="zoom=!zoom"/>
     </div>
     <div v-if="!zoom" class="steps">
+      <div v-if="!nodes[selected || '']" class="inline-node"><slot/></div>
       <div v-for="stage in stages" :key="stage[0].id" class="stage" :class="{parallel:stage.length>1}">
         <small v-if="stage.length>1">并行解析</small>
         <template v-for="node in stage" :key="node.id">

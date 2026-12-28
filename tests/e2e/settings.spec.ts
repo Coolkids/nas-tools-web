@@ -277,7 +277,8 @@ test.describe('credential and unsaved probe', () => {
         const result = page.getByRole('status').filter({ hasText: '连接测试成功' })
         await expect(result).toBeVisible()
         await expect(result).toContainText(`提取方案：${mode}`)
-        await expect(result).toContainText(`输入 100 · 输出 ${mode === 'full' ? 60 : 30}`)
+        await expect(result).toContainText("输入 100")
+        await expect(result).toContainText(`输出 ${mode === 'full' ? 60 : 30}`)
         expect(seen.at(-1)).toMatchObject({ api_key: null, options: {
           base_url: address, model: 'custom-fixture', service_type: service, extraction_mode: mode
         } })
@@ -315,4 +316,23 @@ test.describe('credential and unsaved probe', () => {
     expect(JSON.stringify(await page.evaluate(() => ({ ...localStorage, ...sessionStorage })))).not.toContain('ephemeral-e2e-key')
     await page.screenshot({ path: info.outputPath('engines-settings.png'), fullPage: true })
   })
+})
+
+test('Token 用量与峰谷价格试算、保存、回读', async ({page})=>{
+  await reset(page)
+  await open(page,'Token 用量')
+  const dashboard=page.locator('.dashboard')
+  await expect(dashboard).toContainText('Token 构成')
+  await expect(dashboard).not.toContainText(/API Key|全部模型/)
+  await dashboard.getByRole('button',{name:'全部时间'}).click()
+  await dashboard.getByRole('button',{name:'价格设置'}).click()
+  const fields=dashboard.locator('.matrix input')
+  await expect(fields).toHaveCount(6)
+  for(const [i,value] of ['0.5000001','0.25','2','1','8','4'].entries()) await fields.nth(i).fill(value)
+  await expect(dashboard).toContainText('¥2.45')
+  await expect(dashboard).toContainText('¥1.23')
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true)
+  await page.getByRole('button',{name:'保存设置（含价格）'}).click()
+  await expect(page.getByRole('status').filter({hasText:'设置已保存'})).toBeVisible()
+  expect((await (await page.request.get(API)).json()).recognition.pricing.peak_hit).toBe('0.5000001')
 })

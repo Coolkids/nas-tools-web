@@ -11,7 +11,11 @@ const props = defineProps<{
   dates?: { created_from: string; created_to: string }
 }>()
 const u = computed(() => objectValue(props.usage))
-const share = computed(() => (100 * Number(u.value.prompt_tokens || 0)) / Number(u.value.total_tokens || 1))
+const share = computed(() => {
+  const { prompt_tokens: input, total_tokens: total } = u.value
+  if (typeof input !== "number" || typeof total !== "number" || !Number.isSafeInteger(input) || !Number.isSafeInteger(total) || total <= 0 || input < 0 || input > total) return null
+  return 100 * input / total
+})
 const points = computed(() => {
   const data = props.trend || []
   const top = Math.max(1, ...data)
@@ -19,7 +23,7 @@ const points = computed(() => {
 })
 </script>
 <template>
-  <span v-if="!Object.keys(u).length">用量未记录</span>
+  <span v-if="!Object.keys(u).length">Token：未记录</span>
   <span v-else-if="!aggregate && u.api_calls === 0" class="muted">未调用 API</span>
   <div v-else-if="compact" class="compact">
     <b>{{ u.total_tokens == null ? '用量未返回' : count(u.total_tokens) }}</b>
@@ -29,7 +33,7 @@ const points = computed(() => {
     <small v-if="u.period">{{ u.period === 'peak' ? '高峰' : '空闲' }} · {{ money(u.cost) }}</small>
     <small v-if="u.usage_complete === false">用量不完整</small>
   </div>
-  <div v-else class="usage" :class="{ aggregate }">
+  <div v-else aria-label="API Token 用量统计" class="usage" :class="{ aggregate }">
     <div class="key">
       <div>
         <small><q-icon name="layers" color="primary" size="18px" /> API Token {{ aggregate ? '总量' : '' }}</small>
@@ -41,7 +45,7 @@ const points = computed(() => {
       </svg>
     </div>
     <div class="mix">
-      <div v-if="u.total_tokens" class="bar"><div :style="{ width: share + '%' }" /></div>
+      <div v-if="share != null" class="bar"><div :style="{ width: share + '%' }" /></div>
       <div class="key">
         <span>输入 {{ count(u.prompt_tokens) }}</span
         ><span>输出 {{ count(u.completion_tokens) }}</span>

@@ -13,7 +13,7 @@ export function money(value: unknown) {
       : n.toLocaleString('en-US', { minimumSignificantDigits: 3, maximumSignificantDigits: 3 }))
   )
 }
-export const count = (n: unknown) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
+export const count = (n: unknown) => (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n.toLocaleString('en-US') : '未提供')
 
 // 单价先转成千万分之一元，乘以用量后仅在最终除法舍入。
 export function estimate(pricing: Record<string, string | null>, period: string, counts: string[]) {

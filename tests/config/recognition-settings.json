@@ -2,6 +2,7 @@
   "code": 0,
   "version": "fixture-version-1",
   "recognition": {
+    "pricing": {"peak_hit":null,"peak_miss":null,"peak_output":null,"idle_hit":null,"idle_miss":null,"idle_output":null},
     "schema_version": 3,
     "execution": {
       "mode": "complete_parallel",

@@ -24,6 +24,7 @@ const initialDate = (value: unknown, fallback: string) =>
 const from = ref(initialDate(query.from, day(-13))),
   to = ref(initialDate(query.to, day())),
   source = ref('')
+function clearDates() { from.value = ""; to.value = "" }
 const result = ref<RecognitionStatistics>(),
   error = ref(''),
   refresh = ref(0)
@@ -225,10 +226,7 @@ function download() {
           flat
           dense
           label="全部时间"
-          @click="
-            from = ''
-            to = ''
-          "
+          @click="clearDates"
         /><q-space /><q-btn flat icon="refresh" aria-label="刷新用量" @click="refresh++" />
         <q-btn outline icon="file_download" label="导出" :disable="!result" @click="download" />
         <q-btn unelevated color="primary" icon="tune" label="价格设置" @click="editing = true" />

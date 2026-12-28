@@ -130,7 +130,7 @@ export function createHistory() {
       return ok({ job_id, state: 'QUEUED' }, 202)
     }
     if (path === '/recognitions/stats') return ok({ can_manage: admin, record_mode: mode, counts: {},
-      saved_count: filtered.length, coverage: 'saved_records', llm_usage: filtered.some(r => r.kind === 'main') ? usage : none })
+      saved_count: filtered.length, coverage: 'saved_records', llm_usage: saved.some(r => r.kind === 'main') ? usage : none })
     if (path.startsWith('/recognition_export.')) {
       const ext = path.split('.').at(-1)
       res.setHeader('Content-Disposition', 'attachment; filename=history.' + ext)
