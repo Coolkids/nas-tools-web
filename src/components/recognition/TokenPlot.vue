@@ -11,7 +11,13 @@ const props = defineProps<{
 }>()
 const selected = ref('')
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
-const top = computed(() => Math.max(...props.rows.map((r) => sum(r.values)), props.currency ? 0.0000001 : 1))
+const maximum = computed(() => Math.max(0, ...props.rows.map((r) => sum(r.values))))
+const top = computed(() => maximum.value || 1)
+const axisLabel = computed(() => {
+  const value = maximum.value
+  if (!value) return ''
+  return props.currency && value < 0.01 ? '¥' + value.toExponential(2) : format(value)
+})
 const path = computed(() =>
   props.rows
     .map(
@@ -38,8 +44,9 @@ function describe(i: number) {
       <b>{{ title }}</b
       ><span v-for="(name, i) in names" :key="name"><i :style="{ background: colors[i] }" />{{ name }}</span>
     </header>
-    <div v-if="rows.length" class="chart">
-      <span class="axis">{{ format(top) }}</span><span class="zero">0</span>
+    <div v-if="rows.length" class="chart" :class="{ currency }">
+      <span v-if="axisLabel" class="axis">{{ axisLabel }}</span>
+      <span class="zero">0</span>
       <svg v-if="line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <path :d="path + ' V100 H' + 50 / rows.length + ' Z'" fill="#5076ed22" />
         <path :d="path" fill="none" stroke="#5076ed" stroke-width="2" vector-effect="non-scaling-stroke" />
@@ -101,6 +108,9 @@ header i {
   margin: 32px 10px 28px 44px;
   background: repeating-linear-gradient(to top, var(--border-subtle) 0 1px, transparent 1px 25%);
   border-top: 1px solid var(--border-subtle);
+}
+.chart.currency {
+  margin-left: 62px;
 }
 .axis,
 .zero {
