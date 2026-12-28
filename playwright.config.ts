@@ -1,6 +1,5 @@
-import { defineConfig, devices } from '@playwright/test'
+import { chromium, defineConfig, devices } from '@playwright/test'
 import { existsSync } from 'node:fs'
-import { chromium } from '@playwright/test'
 const reports = process.env.RECOGNITION_TEST_RUN_DIR || '.test-runtime/recognition-v3/e2e'
 const channel = process.env.PLAYWRIGHT_CHANNEL || (!existsSync(chromium.executablePath()) && existsSync('/usr/bin/google-chrome') ? 'chrome' : undefined)
 export default defineConfig({
@@ -14,6 +13,6 @@ export default defineConfig({
   ],
   webServer: [
     { command: `node tests/tools/mock-api.mjs`, url: 'http://127.0.0.1:19091/index', timeout: 90000, reuseExistingServer: false },
-    { command: 'npm run dev -- --hostname 127.0.0.1 --port 5178', env: { FLASK_TARGET: 'http://127.0.0.1:19091' }, url: 'http://127.0.0.1:5178', timeout: 90000, reuseExistingServer: false }
+    { command: 'npm run dev -- --hostname 127.0.0.1 --port 5178', env: { VITE_FLASK_BASE: '', FLASK_TARGET: 'http://127.0.0.1:19091' }, url: 'http://127.0.0.1:5178', timeout: 90000, reuseExistingServer: false }
   ]
 })

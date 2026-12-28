@@ -16,6 +16,7 @@ tests/tools/*
 !tests/config/
 tests/config/*
 !tests/config/recognition-settings.json
+!tests/config/history.xlsx
 /AGENTS.md
 
 !tests/e2e/

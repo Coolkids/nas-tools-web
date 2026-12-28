@@ -32,9 +32,12 @@ async function handle(req, res) {
   const sid = req.headers.cookie?.match(/(?:^|; )fixture=([\w-]+)/)?.[1]
   let state = sessions.get(sid)
   if (path === '/login_json') {
+    if (!['recognition-v3-test', 'recognition-v3-user'].includes(form.get('username')) ||
+        form.get('password') !== 'recognition-fixture-password') return error(401, 'LOGIN_FAILED')
     if (!state) {
       const id = randomUUID()
-      state = { settings: structuredClone(defaults), history: createHistory() }
+      state = { settings: structuredClone(defaults), history: createHistory(),
+        config: { app: { logtype: 'console' }, media: {}, pt: {}, laboratory: {} } }
       sessions.set(id, state)
       res.setHeader('set-cookie', 'fixture=' + id + '; Path=/; HttpOnly; SameSite=Strict')
     }
@@ -45,7 +48,28 @@ async function handle(req, res) {
   const { settings, admin } = state
   if (path === '/do') {
     switch (form.get('cmd')) {
-      case 'get_config': return ok({ config: { app: { logtype: 'console' }, media: {}, pt: {} } })
+      case 'update_config': {
+        const changes = JSON.parse(form.get('data'))
+        for (const [field, value] of Object.entries(changes)) {
+          const [group, key] = field.split('.')
+          if (group === 'laboratory' && key) state.config.laboratory[key] = value
+        }
+        return ok()
+      }
+      case 'get_system_cache_info': {
+        const labels = { recognition_identity: '作品身份', recognition_search: '原始搜索', recognition_detail: '作品详情' }
+        return ok({ caches: Object.entries(labels).map(([name, label]) => ({
+          name, label, ttl_seconds: settings.cache.ttl_seconds[name], entries: 0, memory_bytes: 0, backend: 'memory'
+        })) })
+      }
+      case 'update_system_cache_ttl': {
+        const data = JSON.parse(form.get('data'))
+        if (data.expected_version !== settings.version) return send({ code: 409 })
+        settings.cache.ttl_seconds[data.name] = data.unit === 'forever' ? 0 : data.value
+        settings.version = randomUUID()
+        return ok({ ttl_seconds: settings.cache.ttl_seconds[data.name] })
+      }
+      case 'get_config': return ok({ config: state.config })
       case 'get_scheduler_jobs': return ok({ jobs: [] })
       case 'get_users': return ok({ users: [] })
       default: return ok({ result: [], data: [], genres: [] })

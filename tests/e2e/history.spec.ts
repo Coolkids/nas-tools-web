@@ -43,7 +43,7 @@ test('title, matched rules, all search pages and component scores are readable i
   await expect(node).toContainText('输出标题')
   await expect(node).toContainText('处理前')
   await select('作品缓存检查')
-  await expect(node).toContainText('命中后可跳过解析引擎与 TMDB 搜索')
+  await expect(node).toContainText('复用已确认的 TMDB ID，跳过作品名称解析与搜索')
   await select('TMDB 搜索')
   await expect(node).toContainText('搜索关键词：碧蓝之海')
   await expect(node).toContainText('搜索关键词：Grand Blue Dreaming')

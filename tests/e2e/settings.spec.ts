@@ -24,9 +24,28 @@ async function reset(page: Page) {
 }
 async function open(page: Page, group = '解析引擎') {
   await page.goto('/basic?tab=ai')
-  await expect(page.getByRole('heading', { name: 'AI 推理与媒体识别' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '媒体识别设置' })).toBeVisible()
   if (group !== '解析引擎') await page.getByRole('tab', { name: group, exact: true }).click()
 }
+async function navigateGroup(page: Page, name: string) {
+  if (test.info().project.name === 'mobile') await page.getByRole('button', { name: '基础设置', exact: true }).click()
+  await page.getByRole('navigation', { name: '基础设置分组' }).getByRole('button', { name: new RegExp(name) }).click()
+}
+
+async function editTtl(page: Page, label: string) {
+  await page.getByLabel('搜索缓存名称').fill(label)
+  await page.getByRole('button', { name: '有效期设置' }).click()
+  const dialog = page.getByRole('dialog').filter({ has: page.locator('[data-duration-label]') })
+  await expect(dialog.getByLabel('有效时长单位')).toBeEnabled()
+  return dialog
+}
+
+async function saveTtl(page: Page) {
+  const dialog = page.getByRole('dialog').filter({ has: page.locator('[data-duration-label]') })
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toBeHidden()
+}
+
 async function save(page: Page) {
   await page.getByRole('button', { name: '保存设置', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: '设置已保存' })).toBeVisible()
@@ -61,10 +80,11 @@ test('current engines and related desktop controls use compact grouped rows', as
   await expect(page.getByRole('region', { name: '定时清理', exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.screenshot({ path: info.outputPath('grouped-cleanup.png'), fullPage: true })
-  await page.getByRole('tab', { name: '实验室', exact: true }).click()
-  await expect(page.getByRole('switch')).toHaveCount(3)
+  await navigateGroup(page, '实验室')
+  await expect(page.getByRole('switch')).toHaveCount(2)
+  await page.getByRole('switch', { name: '使用豆瓣名称联想' }).click()
   await expect(page.getByText('使用AI推理解析', { exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await page.getByRole('button', { name: '保存实验室设置', exact: true }).click()
   await expect(page.getByText('保存成功', { exact: true })).toBeVisible()
 })
 
@@ -74,17 +94,18 @@ test('real route preserves drafts, nullable budgets and shared exact durations',
   await total.getByRole('checkbox', { name: '不限时', exact: true }).check()
   await page.getByLabel('同时识别任务数', { exact: true }).fill('7')
   await page.getByRole('tab', { name: '缓存策略', exact: true }).click()
-  const ttl = page.locator('[data-duration-label="作品身份有效期"]')
-  await ttl.getByLabel('作品身份有效期单位', { exact: true }).click()
-  await page.getByRole('option', { name: '小时', exact: true }).click()
-  await expect(ttl.getByLabel('作品身份有效期', { exact: true })).toHaveValue('168')
-  await ttl.getByLabel('作品身份有效期', { exact: true }).fill('1.5')
   await page.getByRole('tab', { name: '并行与超时', exact: true }).click()
   await expect(total.getByRole('checkbox', { name: '不限时', exact: true })).toBeChecked()
   await save(page)
+  await page.goto('/basic?tab=cache')
+  const ttl = await editTtl(page, '作品身份')
+  await ttl.getByLabel('有效时长单位').click()
+  await page.getByRole('option', { name: '小时', exact: true }).click()
+  await expect(ttl.getByLabel('有效时长', { exact: true })).toHaveValue('168')
+  await ttl.getByLabel('有效时长', { exact: true }).fill('1.5')
+  await saveTtl(page)
   await page.reload()
-  await page.getByRole('tab', { name: '缓存策略', exact: true }).click()
-  await expect(page.locator('[data-duration-label="作品身份有效期"]')).toContainText('实际时长：90 分钟')
+  await expect(await editTtl(page, '作品身份')).toContainText('实际时长：90 分钟')
   const saved = await (await page.request.get(API)).json()
   expect(saved.recognition.timeouts.total_ms).toBeNull()
   expect(saved.recognition.execution.max_running_tasks).toBe(7)
@@ -110,35 +131,37 @@ test('409 retains local draft and merges another page TTL before resaving', asyn
 })
 
 test('invalid fraction is blocked, reset restores finite and forever selections', async ({ page }) => {
-  await open(page, '缓存策略')
-  const ttl = page.locator('[data-duration-label="原始搜索有效期"]')
-  await ttl.getByLabel('原始搜索有效期单位', { exact: true }).click()
+  await page.goto('/basic?tab=cache')
+  const ttl = await editTtl(page, '原始搜索')
+  await ttl.getByLabel('有效时长单位', { exact: true }).click()
   await page.getByRole('option', { name: '秒', exact: true }).click()
-  await ttl.getByLabel('原始搜索有效期', { exact: true }).fill('1.5')
-  await page.getByRole('button', { name: '保存设置', exact: true }).click({ force: true })
+  await ttl.getByLabel('有效时长', { exact: true }).fill('1.5')
+  await expect(ttl.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
   await expect(ttl).toContainText('整数秒')
-  await page.getByRole('button', { name: '重置变更', exact: true }).click()
+  await ttl.getByRole('button', { name: '取消' }).click()
+  await expect(ttl).toBeHidden()
+  await editTtl(page, '原始搜索')
   await expect(ttl).not.toContainText('整数秒')
-  await expect(ttl.getByLabel('原始搜索有效期', { exact: true })).toHaveValue('1')
-  await ttl.getByLabel('原始搜索有效期单位', { exact: true }).click()
+  await expect(ttl.getByLabel('有效时长', { exact: true })).toHaveValue('1')
+  await ttl.getByLabel('有效时长单位', { exact: true }).click()
   await page.getByRole('option', { name: '秒', exact: true }).click()
   const version = (await (await page.request.get(API)).json()).version
-  await ttl.getByLabel('原始搜索有效期', { exact: true }).fill('90')
-  await ttl.getByLabel('原始搜索有效期单位', { exact: true }).click()
+  await ttl.getByLabel('有效时长', { exact: true }).fill('90')
+  await ttl.getByLabel('有效时长单位', { exact: true }).click()
   await page.getByRole('option', { name: '不过期', exact: true }).click()
-  await expect(ttl.getByLabel('原始搜索有效期', { exact: true })).toHaveCount(0)
-  await ttl.getByLabel('原始搜索有效期单位', { exact: true }).click()
+  await expect(ttl.getByLabel('有效时长', { exact: true })).toHaveCount(0)
+  await ttl.getByLabel('有效时长单位', { exact: true }).click()
   await page.getByRole('option', { name: '秒', exact: true }).click()
-  await expect(ttl.getByLabel('原始搜索有效期', { exact: true })).toHaveValue('90')
-  await save(page)
+  await expect(ttl.getByLabel('有效时长', { exact: true })).toHaveValue('90')
+  await saveTtl(page)
   expect((await (await page.request.get(API)).json()).version).not.toBe(version)
 })
 
 test('cache tab and service editor use the same canonical policy', async ({ page }) => {
   await page.goto('/basic?tab=cache')
-  await expect(page.getByRole('heading', { name: '识别缓存策略', exact: true })).toBeVisible()
-  await page.locator('[data-duration-label="作品详情有效期"]').getByLabel('作品详情有效期', { exact: true }).fill('9')
-  await save(page)
+  const ttl = await editTtl(page, '作品详情')
+  await ttl.getByLabel('有效时长', { exact: true }).fill('9')
+  await saveTtl(page)
   await page.goto('/service')
   const row = page.locator('tr, .service-item').filter({ hasText: '清理过期媒体识别记录' }).first()
   await row.getByRole('button', { name: '清理设置' }).click()
@@ -153,7 +176,7 @@ test('cache tab and service editor use the same canonical policy', async ({ page
   await expect(page.getByLabel('最多保留记录数', { exact: true })).toHaveValue('321')
   const current = await (await page.request.get(API)).json()
   expect(current.cache.ttl_seconds.recognition_detail).toBe(9 * 86400)
-  await page.getByRole('tab', { name: '系统', exact: true }).click()
+  await navigateGroup(page, '系统')
   await expect(page.getByLabel('日志输出类型', { exact: true })).toBeVisible()
 })
 
@@ -182,7 +205,7 @@ test('dirty tab navigation can be cancelled and all three record modes persist',
   for (const [label, mode] of [['记录全部', 'all'], ['不记录', 'none'], ['只记录失败', 'failed']]) {
     await page.getByLabel('媒体识别记录类型', { exact: true }).click()
     await page.getByRole('option', { name: label, exact: true }).click()
-    await page.getByRole('tab', { name: '系统', exact: true }).click()
+    await page.getByRole('button', { name: test.info().project.name === 'mobile' ? '基础设置' : '系统', exact: true }).click()
     await expect(page.getByRole('dialog')).toContainText('离开前放弃修改')
     await page.getByRole('button', { name: '取消', exact: true }).click()
     await save(page)

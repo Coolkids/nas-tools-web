@@ -123,11 +123,11 @@ nginx 会：
 
 ## 媒体识别设置验收
 
-`/basic?tab=ai` 的五组设置与缓存页、服务清理编辑器共用后端配置版本。单元测试使用 Vitest/Vue Test Utils；E2E 使用 Playwright 桌面和手机 Chromium，自动启动隔离 Flask 与 Quasar，不复用开发服务。
+`/basic?tab=ai` 的五组设置与缓存页、服务清理编辑器共用后端配置版本。单元测试使用 Vitest/Vue Test Utils；E2E 使用 Playwright 桌面和手机 Chromium，自动启动 Quasar 和仅监听本机的 Node.js 模拟服务。
 
 识别设置的测试数据由前端仓库独立维护，单元测试和 Playwright 设置用例共用 `tests/config/recognition-settings.json`。接口字段变化时请同步更新这份示例响应。单元测试只需要前端依赖。
 
-Playwright 集成测试还需要相邻后端仓库的 Python 虚拟环境和隔离服务启动脚本 `tests/tools/serve_recognition_frontend.py`，用于提供测试账号、历史记录和清理接口。不要连接生产服务。
+运行 E2E 时请留出本机的 5178 和 19091 端口。`tests/tools/mock-api.mjs` 模拟登录、设置版本、连接测试与缓存接口，`tests/tools/mock-history.mjs` 提供历史记录、候选、清理任务和 SSE 事件。每个浏览器上下文都有独立的内存数据，测试结束后随服务退出而清空。无需 Python 环境、后端仓库或运行配置。
 
 ```bash
 npm ci
@@ -138,9 +138,9 @@ npm run test:unit
 npm run test:e2e
 ```
 
-每次报告保存在 `.test-runtime/recognition-v3/{unit|e2e}-<UTC>-<id>/`，含环境摘要、JUnit、日志与退出码，E2E另有HTML和截图。假密钥只用于回环假模型，HTTP trace关闭；测试不会访问付费模型。不要公开运行数据库/密钥文件。
+每次报告保存在 `.test-runtime/recognition-v3/{unit|e2e}-<UTC>-<id>/`，含环境摘要、JUnit、日志与退出码，E2E另有HTML和截图。设置用例关闭 HTTP trace，连接测试仅检查浏览器发出的请求参数和模拟响应的显示结果。测试不会访问外部模型，也不验证真实后端的持久化、密钥存储和厂商协议转换。
 
 
 记录页保留 `/recognition` 和 `/ai_recognition` 重定向，详情可通过 `?request_id=<id>` 直接打开。流程图使用 Vue Flow 1.48.2；实时与历史回放共用事件 reducer，未留存和已清理不伪造空历史。开发代理与生产 Nginx 均需转发原 JSONL/Excel 导出地址。
 
-`npm run test:e2e -- tests/e2e/history.spec.ts` 可单独运行S24。启动器只在私有测试服务安装 `_test/history`、`_test/release` 和 `_test/collect`；生产应用不会注册这些fixture路由。样本和受控runner仍使用真实Flask会话、Trace/仓储/清理和SSE，不访问外网服务。
+单独运行历史记录用例可执行 `npm run test:e2e -- tests/e2e/history.spec.ts`。测试专用的 `_test/history`、`_test/release` 和 `_test/collect` 路由只在本地模拟服务中提供。
