@@ -78,7 +78,7 @@ a { color: inherit; }
   color: var(--text-primary);
 }
 .app-bottom-nav { background: var(--surface); color: var(--text-secondary); padding-bottom: var(--safe-bottom); }
-.app-bottom-nav .q-tab { min-height: 56px; }
+.app-bottom-nav .q-tab { min-height: 56px; min-width: 0; flex: 1 1 20%; padding-inline: 4px; }
 
 /* Keep success and error feedback easy to notice across desktop and mobile layouts. */
 .app-feedback-notify {

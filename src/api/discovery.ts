@@ -1,6 +1,8 @@
 import { doAction } from './request'
 
 export interface RecommendItem {
+  history_id?: number
+  resource?: string
   id: string | number
   orgid?: string | number
   tmdbid?: string | number
@@ -10,6 +12,8 @@ export interface RecommendItem {
   year?: string
   vote?: string | number
   image?: string
+  backdrop?: string
+  animated?: boolean
   overview?: string
   fav?: string
   rssid?: string | number
