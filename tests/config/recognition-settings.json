@@ -1,0 +1,286 @@
+{
+  "code": 0,
+  "version": "fixture-version-1",
+  "recognition": {
+    "schema_version": 3,
+    "execution": {
+      "mode": "complete_parallel",
+      "progressive_early_stop": false,
+      "allow_partial_success_on_deadline": false,
+      "max_running_tasks": 4,
+      "max_queued_tasks": 100,
+      "max_inflight_provider_requests": 4
+    },
+    "timeouts": {
+      "total_ms": 30000,
+      "queue_ms": null,
+      "preprocess_ms": null,
+      "anitopy_ms": null,
+      "anitopy_ml_ms": null,
+      "openai_ms": null,
+      "query_plan_ms": null,
+      "tmdb_request_ms": null,
+      "tmdb_stage_ms": null,
+      "rank_ms": null,
+      "episode_ms": null,
+      "fallback_ms": null
+    },
+    "providers": {
+      "anitopy": {
+        "enabled": true
+      },
+      "anitopy_ml": {
+        "enabled": false,
+        "endpoint": "",
+        "model_revision": "unknown"
+      },
+      "openai": {
+        "enabled": false,
+        "service_type": "compatible",
+        "extraction_mode": "core",
+        "base_url": "",
+        "model": "",
+        "temperature": 0,
+        "max_output_tokens": 256,
+        "response_format_mode": "auto",
+        "token_parameter": "auto",
+        "api_key_set": false,
+        "secret_revision": "unset",
+        "credential_status": "unset",
+        "credential_message": null
+      }
+    },
+    "profiles": {
+      "parse_only": {
+        "network_allowed": false,
+        "tmdb_allowed": false
+      },
+      "resolve": {
+        "network_allowed": false,
+        "tmdb_allowed": false
+      }
+    },
+    "query": {
+      "max_queries": 8,
+      "max_pages_per_query": 2,
+      "candidates_per_query": 40,
+      "detail_top_k": 5,
+      "tmdb_concurrency": 4,
+      "tmdb_qps": 4,
+      "tmdb_retry_max": 2,
+      "episode_details_enabled": false,
+      "prefer_english": true,
+      "max_results_per_query": 100,
+      "excess_results_policy": "discard"
+    },
+    "matching": {
+      "min_name_similarity": 0.85,
+      "match_threshold": 0.9,
+      "min_score_gap": 0.08,
+      "preferred_type": "tv",
+      "preferred_genre_id": 16,
+      "adult_policy": "exclude",
+      "weights": {
+        "title": 0.55,
+        "type_episode": 0.2,
+        "year": 0.15,
+        "consensus": 0.07,
+        "popularity": 0.03
+      }
+    },
+    "cache": {
+      "enabled": true,
+      "parse": {
+        "enabled": true,
+        "singleflight": true,
+        "ttl_seconds": 86400
+      },
+      "parse_ttl_seconds": 86400,
+      "tmdb_ttl_seconds": 3600,
+      "decision_ttl_seconds": 3600,
+      "negative_ttl_seconds": 300
+    },
+    "cache_v3": {
+      "stale_grace_seconds": 3600,
+      "hot_refresh_enabled": true,
+      "refresh_ahead_seconds": 1800,
+      "refresh_scan_interval_seconds": 300,
+      "refresh_concurrency": 2
+    },
+    "records": {
+      "mode": "failed",
+      "cleanup": {
+        "enabled": false,
+        "interval_hours": 24,
+        "retention_value": 30,
+        "retention_unit": "day",
+        "max_records": 200
+      }
+    },
+    "tracing": {
+      "stream_enabled": true
+    }
+  },
+  "cache": {
+    "ttl_seconds": {
+      "recognition_identity": 604800,
+      "recognition_search": 86400,
+      "recognition_detail": 604800,
+      "recognition_episode": 259200
+    }
+  },
+  "defaults": {
+    "recognition": {
+      "schema_version": 3,
+      "execution": {
+        "mode": "complete_parallel",
+        "progressive_early_stop": false,
+        "allow_partial_success_on_deadline": false,
+        "max_running_tasks": 4,
+        "max_queued_tasks": 100,
+        "max_inflight_provider_requests": 4
+      },
+      "timeouts": {
+        "total_ms": null,
+        "queue_ms": null,
+        "preprocess_ms": null,
+        "anitopy_ms": null,
+        "anitopy_ml_ms": null,
+        "openai_ms": null,
+        "query_plan_ms": null,
+        "tmdb_request_ms": null,
+        "tmdb_stage_ms": null,
+        "rank_ms": null,
+        "episode_ms": null,
+        "fallback_ms": null
+      },
+      "providers": {
+        "anitopy": {
+          "enabled": true
+        },
+        "anitopy_ml": {
+          "enabled": false,
+          "endpoint": "",
+          "model_revision": "unknown"
+        },
+        "openai": {
+          "enabled": false,
+          "service_type": "compatible",
+          "extraction_mode": "core",
+          "base_url": "",
+          "model": "",
+          "temperature": 0,
+          "max_output_tokens": 256,
+          "response_format_mode": "auto",
+          "token_parameter": "auto"
+        }
+      },
+      "profiles": {
+        "parse_only": {
+          "network_allowed": true,
+          "tmdb_allowed": false
+        },
+        "resolve": {
+          "network_allowed": true,
+          "tmdb_allowed": true
+        }
+      },
+      "query": {
+        "max_queries": 8,
+        "max_pages_per_query": 2,
+        "candidates_per_query": 40,
+        "detail_top_k": 5,
+        "tmdb_concurrency": 4,
+        "tmdb_qps": 4,
+        "tmdb_retry_max": 2,
+        "episode_details_enabled": false,
+        "prefer_english": true,
+        "max_results_per_query": 100,
+        "excess_results_policy": "discard"
+      },
+      "matching": {
+        "min_name_similarity": 0.85,
+        "match_threshold": 0.9,
+        "min_score_gap": 0.08,
+        "preferred_type": "tv",
+        "preferred_genre_id": 16,
+        "adult_policy": "exclude",
+        "weights": {
+          "title": 0.55,
+          "type_episode": 0.2,
+          "year": 0.15,
+          "consensus": 0.07,
+          "popularity": 0.03
+        }
+      },
+      "cache": {
+        "enabled": true,
+        "parse": {
+          "enabled": true,
+          "singleflight": true
+        }
+      },
+      "cache_v3": {
+        "stale_grace_seconds": 3600,
+        "hot_refresh_enabled": true,
+        "refresh_ahead_seconds": 1800,
+        "refresh_scan_interval_seconds": 300,
+        "refresh_concurrency": 2
+      },
+      "records": {
+        "mode": "failed",
+        "cleanup": {
+          "enabled": true,
+          "interval_hours": 24,
+          "retention_value": 30,
+          "retention_unit": "day",
+          "max_records": 200
+        }
+      },
+      "tracing": {
+        "stream_enabled": true
+      }
+    },
+    "cache": {
+      "backend": "memory_disk",
+      "ttl_seconds": {
+        "recognition_identity": 604800,
+        "recognition_search": 86400,
+        "recognition_detail": 604800,
+        "recognition_episode": 259200
+      }
+    }
+  },
+  "capabilities": {
+    "configured_backend": "memory_disk",
+    "actual_backend": "memory_disk",
+    "cache_enabled": true,
+    "hot_refresh_supported": true,
+    "requested_enabled": true,
+    "effective_enabled": true,
+    "reason": null,
+    "storage_generation": null,
+    "refresh_windows": {
+      "identity": {
+        "requested_seconds": 1800,
+        "effective_seconds": 1800,
+        "reason": null
+      },
+      "search": {
+        "requested_seconds": 1800,
+        "effective_seconds": 1800,
+        "reason": null
+      },
+      "detail": {
+        "requested_seconds": 1800,
+        "effective_seconds": 1800,
+        "reason": null
+      },
+      "episode": {
+        "requested_seconds": 1800,
+        "effective_seconds": 1800,
+        "reason": null
+      }
+    }
+  }
+}

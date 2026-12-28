@@ -125,7 +125,9 @@ nginx 会：
 
 `/basic?tab=ai` 的五组设置与缓存页、服务清理编辑器共用后端配置版本。单元测试使用 Vitest/Vue Test Utils；E2E 使用 Playwright 桌面和手机 Chromium，自动启动隔离 Flask 与 Quasar，不复用开发服务。
 
-测试源为相邻后端 `nas-tools/tests/config/recognition.yaml`。从后端根目录执行 `.venv/bin/python tests/tools/generate_recognition_frontend_fixture.py` 更新本仓快照；runner 校验源哈希，禁止静默沿用过期快照。后端项目虚拟环境必须已安装项目测试依赖。
+识别设置的测试数据由前端仓库独立维护，单元测试和 Playwright 设置用例共用 `tests/config/recognition-settings.json`。接口字段变化时请同步更新这份示例响应。单元测试只需要前端依赖。
+
+Playwright 集成测试还需要相邻后端仓库的 Python 虚拟环境和隔离服务启动脚本 `tests/tools/serve_recognition_frontend.py`，用于提供测试账号、历史记录和清理接口。不要连接生产服务。
 
 ```bash
 npm ci
@@ -136,7 +138,7 @@ npm run test:unit
 npm run test:e2e
 ```
 
-每次报告保存在 `.test-runtime/recognition-v3/{unit|e2e}-<UTC>-<id>/`，含环境摘要、JUnit、日志与退出码，E2E另有HTML和截图。假密钥只用于回环假模型，HTTP trace关闭；测试不会访问付费模型。不要公开运行数据库/密钥文件。S22–S24当前65项unit、38项桌面/手机E2E通过，包含22项记录/流程/回放/实时恢复/非空清理场景。后续完整存储与目标环境发布验收留S25。完整交付记录见后端 `docs/NAS-Tools_媒体识别_V3_S24_实施与验收.md`。
+每次报告保存在 `.test-runtime/recognition-v3/{unit|e2e}-<UTC>-<id>/`，含环境摘要、JUnit、日志与退出码，E2E另有HTML和截图。假密钥只用于回环假模型，HTTP trace关闭；测试不会访问付费模型。不要公开运行数据库/密钥文件。
 
 
 记录页保留 `/recognition` 和 `/ai_recognition` 重定向，详情可通过 `?request_id=<id>` 直接打开。流程图使用 Vue Flow 1.48.2；实时与历史回放共用事件 reducer，未留存和已清理不伪造空历史。开发代理与生产 Nginx 均需转发原 JSONL/Excel 导出地址。

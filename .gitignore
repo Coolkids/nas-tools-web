@@ -9,5 +9,14 @@ style.md
 .test-runtime/
 playwright-report/
 test-results/
-tests/
+tests/*
+!tests/tools/
+tests/tools/*
+!tests/tools/run-tests.mjs
+!tests/config/
+tests/config/*
+!tests/config/recognition-settings.json
 /AGENTS.md
+
+!tests/e2e/
+!tests/tools/mock-*.mjs
