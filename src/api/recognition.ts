@@ -236,8 +236,18 @@ async function mediaRequest<T>(method: 'GET' | 'POST' | 'PUT', path: string, dat
 export const getRecognitionSettings = (signal?: AbortSignal) => mediaRequest<RecognitionSettingsResponse>('GET', '/recognition-settings', undefined, undefined, signal)
 export const saveRecognitionSettings = (patch: SettingsPatch, version: string) =>
   mediaRequest<RecognitionSettingsResponse>('PUT', '/recognition-settings', { patch, expected_version: version })
-export const saveRecognitionCredential = (apiKey: string | null, clear: boolean, version: string) =>
-  mediaRequest<RecognitionSettingsResponse>('PUT', '/recognition-settings/openai/credential', { api_key: apiKey, clear_api_key: clear, expected_version: version })
+export const saveRecognitionCredential = async (apiKey: string | null, clear: boolean, version: string, patch?: SettingsPatch) => {
+  const response = await mediaRequest<RecognitionSettingsResponse & { message?: string; msg?: string }>(
+    'PUT', '/recognition-settings/openai/credential', { api_key: apiKey, clear_api_key: clear, expected_version: version, patch })
+  const provider = response?.recognition?.providers?.openai
+  const confirmed = clear ? provider?.api_key_set === false
+    : provider?.api_key_set === true && provider.credential_status === 'ready'
+  if (response?.code !== 0 || !confirmed) {
+    throw new RecognitionAPIError(200, 'CREDENTIAL_WRITE_FAILED', response?.message || response?.msg ||
+      provider?.credential_message || (clear ? '服务端未确认密钥已清除，请重新读取设置。' : '服务端未确认密钥已保存且可读取，请重新读取设置后重试。'))
+  }
+  return response
+}
 export const testRecognitionOpenAI = (options: Pick<OpenAIOptions, 'service_type' | 'extraction_mode' | 'base_url' | 'model' | 'temperature' | 'max_output_tokens' | 'response_format_mode' | 'token_parameter'>, apiKey: string | null, version: string) =>
   mediaRequest<RecognitionProbeResult>('POST', '/recognition-settings/openai/test', { options, api_key: apiKey, expected_version: version })
 export const submitRecognition = (input: { title: string; secondary_title?: string; context?: Record<string, JsonValue>; idempotency_key: string }) =>

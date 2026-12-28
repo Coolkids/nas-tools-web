@@ -87,8 +87,12 @@ async function handle(req, res) {
       return ok({ status: 'success', capabilities: { service_type, extraction_mode },
         usage: { prompt_tokens: 100, completion_tokens, total_tokens: 100 + completion_tokens, usage_complete: true, api_calls: 1 } })
     }
-    if (path.endsWith('/credential')) settings.recognition.providers.openai.api_key_set = Boolean(body.api_key)
-    else patch(settings, body.patch)
+    if (body.patch) patch(settings, body.patch)
+    if (path.endsWith('/credential')) {
+      const provider = settings.recognition.providers.openai
+      provider.api_key_set = Boolean(body.api_key)
+      provider.credential_status = provider.api_key_set ? 'ready' : 'unset'
+    }
     settings.version = randomUUID()
     return send(settings)
   }

@@ -25,6 +25,16 @@ const errors = ref<Record<string, string>>({})
 const expanded = ref(false)
 const formRevision = ref(0)
 const secretInput = ref('')
+const credentialError = ref('')
+const statusReadFailed = ref(false)
+const credentialBadge = computed(() => {
+  if (loading.value) return { color: 'grey-7', label: '检查中' }
+  if (statusReadFailed.value) return { color: 'warning', label: '检查失败' }
+  const provider = snapshot.value?.recognition.providers.openai
+  if (!provider?.api_key_set) return { color: 'grey-7', label: '未配置' }
+  if (provider.credential_status !== 'ready') return { color: 'warning', label: '密钥不可用' }
+  return { color: 'positive', label: '已配置' }
+})
 const secretBusy = ref(false), probing = ref(false)
 const probeResult = ref<RecognitionProbeResult>()
 const schedulerJobs = ref<SchedulerJob[]>([])
@@ -58,7 +68,7 @@ const basicSections = computed(() => sections(visibleFields.value.filter(field =
 const advancedSections = computed(() => sections(visibleFields.value.filter(field => field.advanced)))
 const dirtyPatch = computed(() => snapshot.value && draft.value ? settingsPatch(snapshot.value, draft.value, fields.value) : {})
 const dirty = computed(() => Object.keys(dirtyPatch.value).length > 0 || secretInput.value.length > 0 || Object.keys(errors.value).length > 0)
-const busy = computed(() => saving.value || secretBusy.value || probing.value)
+const busy = computed(() => loading.value || saving.value || secretBusy.value || probing.value)
 const group = computed(() => props.cacheOnly
   ? { label: '热缓存刷新', description: '设置识别缓存的过期宽限和后台刷新行为。各类缓存有效期在上方列表中设置，新有效期用于后续写入。' }
   : settingsGroups.find(item => item.value === active.value)!)
@@ -86,6 +96,8 @@ let disposed = false
 
 function apply(response: RecognitionSettingsResponse, preserve = false) {
   const patch = preserve ? dirtyPatch.value : {}
+  credentialError.value = ''
+  statusReadFailed.value = false
   snapshot.value = response
   draft.value = mergeSettings(response, patch)
   errors.value = {}; error.value = ''; conflict.value = false
@@ -115,7 +127,7 @@ async function load(preserve = false) {
   try {
     const response = await getRecognitionSettings(request.signal)
     if (!disposed) { apply(response, preserve); notice.value = preserve ? '已重新读取，并保留本页修改。请核对后再次保存。' : '' }
-  } catch (cause) { if (!disposed) fail(cause) }
+  } catch (cause) { if (!disposed) { statusReadFailed.value = true; fail(cause) } }
   finally { if (!disposed) loading.value = false }
 }
 function disabled(field: SettingsField) {
@@ -147,9 +159,15 @@ function fail(cause: unknown) {
   error.value = cause instanceof RecognitionAPIError && cause.status === 403 && cause.code === 'ADMINISTRATOR_REQUIRED' ? '需要管理员权限才能查看或修改识别设置。'
     : (cause as Error).message || '操作失败，请稍后重试'
   if (cause instanceof RecognitionAPIError) {
+    if (cause.code === 'CREDENTIAL_WRITE_FAILED') conflict.value = true
     if (cause.status === 409) { conflict.value = true; error.value = '配置已在其他页面更新，当前草稿已保留。请重新读取并合并，再核对保存。' }
     if (cause.field) { errors.value[cause.field] = cause.message; void focusField(cause.field) }
   }
+}
+function showCredentialError(cause: unknown) {
+  fail(cause)
+  credentialError.value = error.value
+  $q.notify({ type: 'negative', message: credentialError.value, position: 'top', timeout: 7000 })
 }
 function validate(): boolean {
   if (!draft.value) return false
@@ -168,26 +186,37 @@ function validate(): boolean {
   return true
 }
 async function save() {
-  if (busy.value || !snapshot.value || !draft.value || !validate()) return
-  saving.value = true; error.value = ''; notice.value = ''
-  let settingsCommitted = false
+  if (busy.value || !snapshot.value || !draft.value) return
+  if (secretInput.value.trim() && !Object.keys(dirtyPatch.value).length && !Object.keys(errors.value).length) {
+    return credential()
+  }
+  if (!validate()) {
+    if (secretInput.value) $q.notify({ type: 'negative', message: '设置校验未通过，密钥尚未保存。可点击“保存密钥”单独保存。' })
+    return
+  }
+  saving.value = true; error.value = ''; notice.value = ''; credentialError.value = ''
   try {
-    if (Object.keys(dirtyPatch.value).length) { apply(await saveRecognitionSettings(dirtyPatch.value, snapshot.value.version)); settingsCommitted = true }
-    if (secretInput.value.trim()) {
-      const response = await saveRecognitionCredential(secretInput.value, false, snapshot.value.version)
-      secretInput.value = ''; apply(response)
-    }
+    const patch = dirtyPatch.value
+    const key = secretInput.value.trim()
+    if (secretInput.value && !key) throw new Error('密钥不能只包含空格，请重新输入或留空。')
+    const response = key
+      ? await saveRecognitionCredential(key, false, snapshot.value.version, patch)
+      : await saveRecognitionSettings(patch, snapshot.value.version)
+    apply(response)
+    secretInput.value = ''
     notice.value = '设置已保存'; emit('saved')
-  } catch (cause) { fail(cause); if (settingsCommitted && secretInput.value.trim()) error.value = '识别设置已保存；密钥尚未保存。' + error.value }
-  finally { saving.value = false }
+  } catch (cause) {
+    if (secretInput.value) showCredentialError(cause)
+    else fail(cause)
+  } finally { saving.value = false }
 }
 async function credential(clear = false) {
   if (!snapshot.value || busy.value) return
-  secretBusy.value = true; error.value = ''
+  secretBusy.value = true; error.value = ''; notice.value = ''; credentialError.value = ''
   try {
     const response = await saveRecognitionCredential(clear ? null : secretInput.value, clear, snapshot.value.version)
     apply(response, true); secretInput.value = ''; notice.value = clear ? 'API 密钥已清除' : 'API 密钥已保存'
-  } catch (cause) { fail(cause) }
+  } catch (cause) { showCredentialError(cause) }
   finally { secretBusy.value = false }
 }
 function clearCredential() {
@@ -217,12 +246,22 @@ function confirmLeave(): Promise<boolean> {
     .onOk(() => resolve(true)).onCancel(() => resolve(false)).onDismiss(() => resolve(false)))
 }
 function beforeUnload(event: BeforeUnloadEvent) { if (dirty.value) { event.preventDefault(); event.returnValue = '' } }
+function refreshOnRestore(event: PageTransitionEvent) {
+  if (event.persisted && !busy.value && !props.cacheOnly && !props.cleanupOnly) void load(dirty.value)
+}
 onBeforeRouteLeave(confirmLeave)
 onMounted(() => {
-  void load(); if (!props.cacheOnly && !props.cleanupOnly) void loadTmdbGenres(); window.addEventListener('beforeunload', beforeUnload)
+  void load()
+  if (!props.cacheOnly && !props.cleanupOnly) void loadTmdbGenres()
+  window.addEventListener('pageshow', refreshOnRestore)
+  window.addEventListener('beforeunload', beforeUnload)
   if (!props.cacheOnly) void getSchedulerJobs().then(value => { schedulerJobs.value = value.jobs || [] }).catch(() => {})
 })
-onBeforeUnmount(() => { disposed = true; request.abort(); secretInput.value = ''; window.removeEventListener('beforeunload', beforeUnload) })
+onBeforeUnmount(() => {
+  disposed = true; request.abort(); secretInput.value = ''
+  window.removeEventListener('pageshow', refreshOnRestore)
+  window.removeEventListener('beforeunload', beforeUnload)
+})
 defineExpose({ confirmLeave, load })
 </script>
 
@@ -232,8 +271,8 @@ defineExpose({ confirmLeave, load })
       <div v-if="cleanupOnly"><h2>定时清理识别记录</h2></div>
       <q-btn v-if="!cacheOnly && !cleanupOnly" flat color="primary" icon="fact_check" label="媒体识别记录" to="/recognition" />
     </div>
-    <q-banner v-if="error" class="settings-error" role="alert">{{ error }}
-      <template #action><q-btn v-if="conflict" flat label="重新读取并合并" :disable="busy" @click="load(true)" /><q-btn v-else-if="!snapshot" flat label="重新加载" @click="load()" /></template>
+    <q-banner v-if="error && (!credentialError || error !== credentialError || active !== 'engines')" class="settings-error" role="alert">{{ error }}
+      <template #action><q-btn v-if="conflict" flat label="重新读取并合并" :disable="busy" @click="load(true)" /><q-btn v-else-if="!snapshot || statusReadFailed" flat label="重新加载" @click="load(dirty)" /></template>
     </q-banner>
     <q-banner v-if="notice" dense class="settings-notice" role="status">{{ notice }}</q-banner>
     <q-linear-progress v-if="loading" indeterminate class="q-my-md" />
@@ -263,11 +302,15 @@ defineExpose({ confirmLeave, load })
             <q-btn v-if="servicePreset.base_url" flat dense color="primary" label="填入推荐地址" :disable="busy" @click="useServiceAddress" />
           </div>
           <div v-if="section.label === 'OpenAI 兼容 API'" class="credential-card">
-            <div class="credential-heading"><strong>兼容 API 密钥</strong><q-badge :color="snapshot.recognition.providers.openai.api_key_set ? 'positive' : 'grey-7'">{{ snapshot.recognition.providers.openai.api_key_set ? '已配置' : '未配置' }}</q-badge></div>
+            <div class="credential-heading"><strong>兼容 API 密钥</strong><q-badge :color="credentialBadge.color" aria-live="polite">{{ credentialBadge.label }}</q-badge></div>
             <p>密钥不回显，留空保持原值。关闭引擎后仍保留密钥与配置。</p>
             <q-banner v-if="snapshot.recognition.providers.openai.credential_message" dense class="text-warning">{{ snapshot.recognition.providers.openai.credential_message }}</q-banner>
             <q-input v-model="secretInput" outlined dense type="password" autocomplete="new-password" label="新的 API 密钥（留空保持）" :disable="busy" />
             <div class="row q-gutter-sm q-mt-sm"><q-btn outline color="primary" label="保存密钥" :disable="!secretInput.trim() || busy" :loading="secretBusy" @click="credential(false)" /><q-btn flat color="negative" label="清除密钥" :disable="!snapshot.recognition.providers.openai.api_key_set || busy" @click="clearCredential" /><q-btn outline color="primary" label="测试 OpenAI 连接" :loading="probing" :disable="busy" @click="probe" /></div>
+            <q-banner v-if="credentialError" dense class="settings-error q-mt-sm" role="alert">
+              {{ credentialError }}
+              <template #action><q-btn v-if="conflict" flat label="重新读取并合并" :disable="busy" @click="load(true)" /></template>
+            </q-banner>
             <p>测试使用当前地址、模型和新输入密钥（留空使用已保存密钥），最长等待 15 秒；不会保存草稿或生成识别历史。</p>
             <q-banner v-if="probeResult" dense :class="probeResult.status === 'success' ? 'settings-notice' : 'settings-error'" role="status">
               {{ probeResult.status === 'success' ? '连接测试成功' : '连接测试失败' }}<span v-if="probeResult.error">：{{ probeResult.error }}</span>

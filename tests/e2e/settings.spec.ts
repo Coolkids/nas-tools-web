@@ -224,6 +224,32 @@ test('ordinary user cannot load admin settings', async ({ page }) => {
 })
 
 test.describe('credential and unsaved probe', () => {
+  test('保存密钥失败时显示原因并保留输入，重试后刷新仍显示已配置', async ({ page }) => {
+    await open(page)
+    const card = page.locator('.credential-card')
+    const input = card.getByLabel('新的 API 密钥（留空保持）')
+    const saveKey = card.getByRole('button', { name: '保存密钥', exact: true })
+    await input.fill('fixture-retry-key')
+    for (const message of ['数据库写入失败，请检查写权限。', '识别主密钥文件权限不安全。']) {
+      await page.route('**/openai/credential', route => route.fulfill({
+        status: 503, json: { code: 'CREDENTIAL_WRITE_FAILED', message }
+      }), { times: 1 })
+      await saveKey.click()
+      await expect(card.getByRole('alert')).toContainText(message)
+      await expect(input).toHaveValue('fixture-retry-key')
+    }
+    await saveKey.click()
+    await expect(input).toHaveValue('')
+    await expect(card.getByText('已配置', { exact: true })).toBeVisible()
+    await page.reload()
+    await expect(card.getByText('已配置', { exact: true })).toBeVisible()
+    await expect(input).toHaveValue('')
+    const probe = page.waitForRequest(req => req.url().endsWith(API + '/openai/test'))
+    await card.getByRole('button', { name: '测试 OpenAI 连接' }).click()
+    expect((await probe).postDataJSON().api_key).toBeNull()
+    await expect(card.getByText('连接测试成功', { exact: false })).toBeVisible()
+  })
+
   test('all service profiles probe custom addresses without auth and retain vendor settings after save', async ({ page }, info) => {
     const seen: { options: Record<string, unknown>; api_key: string | null }[] = []
     page.on('request', req => {
