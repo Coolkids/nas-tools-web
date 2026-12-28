@@ -4,7 +4,7 @@ import { useQuasar } from 'quasar'
 import RecognitionJsonViewer from '@/components/RecognitionJsonViewer.vue'
 import RecognitionScoreBreakdown from './RecognitionScoreBreakdown.vue'
 import { confirmRecognition, getRecognitionCandidates, RecognitionAPIError, type JsonValue, type RecognitionCandidateV3 } from '@/api/recognition'
-import { reasonLabel, tmdbLink } from '@/utils/recognitionEvents'
+import { candidateGapLabel, reasonLabel, tmdbLink } from '@/utils/recognitionEvents'
 const props = defineProps<{ requestId: string; status: string; canManage: boolean; scope?: JsonValue; overrideVersion?: number }>()
 const emit = defineEmits<{ follow: [string] }>()
 const $q = useQuasar()
@@ -45,7 +45,7 @@ onBeforeUnmount(() => request?.abort())
     <p v-if="!canConfirm" class="text-caption text-secondary">{{ canManage ? '此请求没有可用的确认范围或版本；可重新识别后确认。' : '仅管理员可以人工确认候选。' }}</p>
     <article v-for="candidate in candidates" :key="`${candidate.media_type}:${candidate.tmdb_id}`" class="candidate">
       <div class="candidate-heading"><h3>#{{ candidate.rank ?? '—' }} {{ candidate.title || '未提供名称' }}</h3><q-badge color="primary">匹配评分 {{ typeof candidate.score === 'number' ? candidate.score.toFixed(4) : '未记录' }}</q-badge></div>
-      <p>{{ candidate.media_type === 'tv' ? '电视剧' : '电影' }} · TMDB {{ candidate.tmdb_id }} · 分差 {{ candidate.gap ?? '未记录' }}</p>
+      <p>{{ candidate.media_type === 'tv' ? '电视剧' : '电影' }} · TMDB {{ candidate.tmdb_id }} · {{ candidateGapLabel(candidate, candidates) }}</p>
       <p v-if="candidate.hard_reject?.length" class="text-negative">硬拒绝：{{ candidate.hard_reject.map(reasonLabel).join('、') }}</p>
       <p>解析来源：{{ [...new Set(candidate.providers || [])].join('、') || '未记录' }}<br />查询来源：{{ [...new Set(candidate.query_ids || [])].join('、') || '未记录' }}</p>
       <RecognitionScoreBreakdown :scores="candidate.scores" :weights="candidate.available_weights" :title-checks="candidate.title_checks" />

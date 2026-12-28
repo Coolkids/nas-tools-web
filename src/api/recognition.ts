@@ -174,7 +174,7 @@ export interface RecognitionEventV3 {
   schema_version: number; request_id: string; seq: number; node_id: string; event_type: string; status: string
   emitted_at_utc: string; offset_ns: number; durability: string; payload: Record<string, JsonValue>
 }
-export interface RecognitionCandidateV3 { media_type: 'movie' | 'tv'; tmdb_id: number; rank?: number; title?: string; score?: number; gap?: number | null
+export interface RecognitionCandidateV3 { media_type: 'movie' | 'tv'; tmdb_id: number; rank?: number; title?: string; score?: number; gap?: number | null; has_competitor?: boolean | null
   scores?: Record<string, JsonValue>; available_weights?: Record<string, number>; hard_reject?: string[]; query_ids?: string[]; providers?: string[]; [key: string]: unknown }
 export interface RecognitionPage<T> { code: number; items: T[]; total: number; page: number; page_size: number }
 export interface RecognitionHistoryFilters {

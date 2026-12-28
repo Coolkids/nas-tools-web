@@ -15,6 +15,15 @@ export const statusColor = (value: string) => ['MATCHED', 'PARSED', 'success', '
     : ['QUEUED', 'RUNNING', 'running'].includes(value) ? 'primary' : 'grey-7'
 export const objectValue = (value: unknown): Record<string, JsonValue> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, JsonValue> : {}
 export const durationLabel = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value >= 1000 ? `${Number((value / 1000).toFixed(3))} 秒` : `${Number(value.toFixed(3))} 毫秒` : '未记录'
+export function candidateGapLabel(candidate: Record<string, unknown>, candidates: Record<string, unknown>[], format: (value: number) => string = String) {
+  if (candidate.has_competitor === false) return '无竞争候选'
+  if (candidate.has_competitor == null && candidate.gap === 1) {
+    // 旧记录未标明是否有竞争候选，保留满分与零分之间可能存在的真实分差。
+    const second = candidates[1]
+    if (candidate.score !== 1 || second?.score !== 0 || (Array.isArray(second.hard_reject) && second.hard_reject.length)) return '无竞争候选'
+  }
+  return typeof candidate.gap === 'number' ? `分差 ${format(candidate.gap)}` : '分差 未记录'
+}
 export function tmdbLink(type: unknown, id: unknown): string | null {
   const integer = typeof id === 'number' ? id : typeof id === 'string' && /^[1-9]\d*$/.test(id) ? Number(id) : NaN
   return ['movie', 'tv'].includes(String(type)) && Number.isSafeInteger(integer) && integer > 0 ? `https://www.themoviedb.org/${type}/${integer}` : null
