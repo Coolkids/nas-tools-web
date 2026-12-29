@@ -71,6 +71,8 @@ const scheduleDialog = ref(false)
 const scheduleSaving = ref(false)
 const statisticsInterval = ref(12)
 const statisticsIntervalUnit = ref<'hour' | 'day'>('hour')
+const searchMode = ref<'interval' | 'cron'>('interval')
+const searchCron = ref('')
 const scheduleForm = ref({
   id: '' as ScheduleEditorId | '',
   name: '',
@@ -239,10 +241,11 @@ function buildServices(config: AppConfig): ServiceItem[] {
   const cleanup = (records.cleanup || {}) as Record<string, unknown>
   const recognitionSchedule = readCleanup(cleanup)
   const list: ServiceItem[] = []
-  let search = asDigit(pt.search_rss_interval)
-  const searchEnabled = search !== null && search > 0
-  if (searchEnabled && search !== null && search < 6) search = 6
-  list.push({ id: 'subscribe_search_all', name: '订阅搜索', type: 'scheduler', editable: 'search', interval: searchEnabled ? `每 ${search} 小时` : '未启用', state: searchEnabled })
+  const search = asDigit(pt.search_rss_interval)
+  const cron = search === null ? String(pt.search_rss_interval ?? '').trim() : ''
+  const searchEnabled = Boolean(cron || search)
+  const searchInterval = cron ? `Cron ${cron}` : `每 ${Math.max(6, search || 0)} 小时`
+  list.push({ id: 'subscribe_search_all', name: '订阅搜索', type: 'scheduler', editable: 'search', interval: searchEnabled ? searchInterval : '未启用', state: searchEnabled })
   const statistics = readStatisticsSchedule(config)
   list.push({ id: 'database_statistics', name: '数据库精确统计', type: 'scheduler', editable: 'database-statistics',
     interval: `每 ${statistics.value} ${statistics.unit === 'day' ? '天' : '小时'}`, state: statistics.enabled })
@@ -361,10 +364,13 @@ function openScheduleEditor(service: ServiceItem) {
     statisticsIntervalUnit.value = schedule.unit
     scheduleForm.value = { ...scheduleForm.value, id: service.editable, name: service.name, enabled: schedule.enabled }
   } else if (service.editable === 'search') {
-    const hours = asDigit(pt.search_rss_interval) || 6
+    const hours = asDigit(pt.search_rss_interval)
+    const cron = hours === null ? String(pt.search_rss_interval ?? '').trim() : ''
+    searchMode.value = cron ? 'cron' : 'interval'
+    searchCron.value = cron || '0 8 * * *'
     scheduleForm.value = { id: service.editable, name: service.name,
-      enabled: (asDigit(pt.search_rss_interval) || 0) > 0,
-      intervalHours: Math.max(6, hours), retentionValue: 30, retentionUnit: 'day', maxRecords: 200 }
+      enabled: Boolean(cron || hours),
+      intervalHours: Math.max(6, hours || 6), retentionValue: 30, retentionUnit: 'day', maxRecords: 200 }
   } else {
     const cleanup = cleanupForEditor(config, service.editable)
     const schedule = readCleanup(cleanup, cleanupDefaultLimits[service.editable])
@@ -380,12 +386,23 @@ async function saveSchedule() {
   if (form.id === 'recognition-cleanup') return // versioned panel owns this policy
   const items: Record<string, unknown> = {}
   if (form.id === 'search') {
-    const hours = Number(form.intervalHours)
-    if (form.enabled && (!Number.isInteger(hours) || hours < 6 || hours > 8760)) {
-      modal.warning('订阅搜索周期须为 6 小时至 365 天')
-      return
+    if (!form.enabled) {
+      items['pt.search_rss_interval'] = 0
+    } else if (searchMode.value === 'cron') {
+      const cron = searchCron.value.trim()
+      if (cron.split(/\s+/).length !== 5) {
+        modal.warning('请按分、时、日、月、星期填写五项 Cron 表达式')
+        return
+      }
+      items['pt.search_rss_interval'] = cron
+    } else {
+      const hours = Number(form.intervalHours)
+      if (!Number.isInteger(hours) || hours < 6 || hours > 8760) {
+        modal.warning('订阅搜索周期须为 6 小时至 365 天')
+        return
+      }
+      items['pt.search_rss_interval'] = hours
     }
-    items['pt.search_rss_interval'] = form.enabled ? hours : 0
   } else if (form.id === 'database-statistics') {
     const value = Number(statisticsInterval.value)
     const hours = value * (statisticsIntervalUnit.value === 'day' ? 24 : 1)
@@ -621,7 +638,14 @@ onUnmounted(() => {
         <q-card-section v-if="scheduleForm.id === 'recognition-cleanup'"><RecognitionSettingsPanel ref="recognitionSchedule" cleanup-only @saved="recognitionScheduleSaved" /></q-card-section>
         <q-card-section v-else class="q-gutter-y-md">
           <q-toggle v-model="scheduleForm.enabled" color="primary" label="启用定时任务" />
-          <q-input v-if="scheduleForm.id === 'search'" v-model.number="scheduleForm.intervalHours" outlined type="number" min="6" max="8760" label="运行间隔（小时）" :disable="!scheduleForm.enabled" hint="最短 6 小时，最长 365 天" />
+          <template v-if="scheduleForm.id === 'search'">
+            <q-select v-model="searchMode" outlined emit-value map-options label="调度方式" :disable="!scheduleForm.enabled"
+              :options="[{ label: '时间间隔', value: 'interval' }, { label: 'Cron 表达式', value: 'cron' }]" />
+            <q-input v-if="searchMode === 'cron'" v-model="searchCron" outlined label="Cron 表达式（分 时 日 月 星期）"
+              :disable="!scheduleForm.enabled" autocomplete="off" spellcheck="false"
+              hint="例如 0 8 * * 1-5 表示周一至周五 08:00，星期日用 0 或 7" />
+            <q-input v-else v-model.number="scheduleForm.intervalHours" outlined type="number" min="6" max="8760" label="运行间隔（小时）" :disable="!scheduleForm.enabled" hint="最短 6 小时，最长 365 天" />
+          </template>
           <template v-else-if="scheduleForm.id === 'database-statistics'">
             <div class="text-body2 text-secondary">定时刷新数据库数据概览中的精确记录数，默认每 12 小时执行。12 小时下限仅适用于定时任务；手动刷新可随时执行，关闭定时任务后仍可使用。</div>
             <div class="row q-col-gutter-x-md">

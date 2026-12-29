@@ -151,7 +151,7 @@ const sections: Record<string, Section[]> = {
   ],
   service: [
     { title: '定时任务', fields: [
-      { key: 'pt.search_rss_interval', label: '订阅搜索周期(小时)', placeholder: '留空关闭订阅定时搜索' },
+      { key: 'pt.search_rss_interval', label: '订阅搜索周期（小时或 Cron）', placeholder: '例如 6 或 0 8 * * 1-5' },
       { key: 'media.mediasync_interval', label: '媒体库同步周期(小时)', placeholder: '留空关闭媒体库同步' }
     ] },
     { title: '下载监控', fields: [
@@ -264,7 +264,7 @@ const SETTING_DESCRIPTIONS: Record<string, string> = {
   'pt.download_order': '同一媒体有多个候选资源时，用于决定优先下载的规则。',
   'media.movie_name_format': '电影整理后的目录和文件名格式，可使用标题、年份、制作组等变量。',
   'media.tv_name_format': '电视剧整理后的目录和文件名格式，可使用季集等变量。',
-  'pt.search_rss_interval': '执行订阅搜索的间隔，单位为小时；留空表示关闭。',
+  'pt.search_rss_interval': '填间隔小时数（6–8760）或五字段数字 Cron（分 时 日 月 星期）。例如 0 8 * * 1-5 表示周一至周五 08:00。留空或填 0 关闭。',
   'media.mediasync_interval': '同步媒体服务器媒体库的间隔，单位为小时；留空表示关闭。',
   'pt.pt_monitor': '定时读取下载软件任务，并处理已完成的下载。',
   'pt.pt_monitor_only': '开启后只管理由 NAStool 创建或管理的下载任务。',
