@@ -20,14 +20,12 @@ export function search(params: SearchParams): Promise<SearchResult> {
 
 export interface TorrentItem {
   id: number | string
-  seeders: number | string
+  seeders: number | string | null
   enclosure: string
   site: string
   torrent_name: string
   description?: string
   pageurl: string
-  uploadvalue: number
-  downloadvalue: number
   size: string
   respix?: string
   restype?: string
@@ -71,7 +69,6 @@ export interface SearchResultItem {
   torrent_dict: Array<[string, SeasonDict]>
   filter: {
     site: string[]
-    free: Array<{ value: string; name: string }>
     video: string[]
     season: string[]
   }
@@ -114,14 +111,12 @@ export interface SearchTaskResultItem {
   res_type: string
   res_order: string
   size: string
-  seeders: number
+  seeders: number | null
   peers: number
   site: string
   site_order: string
   pageurl: string
   otherinfo: string
-  upload_volume_factor: number
-  download_volume_factor: number
   note: string
 }
 

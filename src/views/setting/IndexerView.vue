@@ -8,7 +8,7 @@ import { testConnection } from '@/api/config'
 interface ExternalField { key: string; label: string; placeholder?: string; inputType?: 'text' | 'password'; required?: boolean }
 interface ExternalServer { type: 'jackett' | 'prowlarr'; name: string; img: string; description: string; testCommand: string; fields: ExternalField[] }
 const externalServers: ExternalServer[] = [
-  { type: 'jackett', name: 'Jackett', img: 'jackett.png', description: '统一聚合私有站点', testCommand: 'app.indexer.client.jackett|Jackett', fields: [{ key: 'host', label: 'Jackett 地址', placeholder: 'http://127.0.0.1:9117', required: true }, { key: 'api_key', label: 'API Key', inputType: 'password', required: true }, { key: 'password', label: '密码', inputType: 'password' }] },
+  { type: 'jackett', name: 'Jackett', img: 'jackett.png', description: '聚合公开资源索引站', testCommand: 'app.indexer.client.jackett|Jackett', fields: [{ key: 'host', label: 'Jackett 地址', placeholder: 'http://127.0.0.1:9117', required: true }, { key: 'api_key', label: 'API Key', inputType: 'password', required: true }, { key: 'password', label: '密码', inputType: 'password' }] },
   { type: 'prowlarr', name: 'Prowlarr', img: 'prowlarr.png', description: '站点索引服务', testCommand: 'app.indexer.client.prowlarr|Prowlarr', fields: [{ key: 'host', label: 'Prowlarr 地址', placeholder: 'http://127.0.0.1:9696', required: true }, { key: 'api_key', label: 'API Key', inputType: 'password', required: true }] }
 ]
 const { config, loading, saving, load, save } = useConfigForm()

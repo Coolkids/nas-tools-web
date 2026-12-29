@@ -13,8 +13,6 @@ interface FilterRule {
   include: string | string[]
   exclude: string | string[]
   size: string
-  free?: string
-  free_text?: string
 }
 interface RuleGroup {
   id: number
@@ -29,7 +27,6 @@ interface InitRuleGroup {
     Pick<FilterRule, 'id' | 'name' | 'include' | 'exclude'> & {
       priority: string
       size_limit?: string
-      note?: string
     }
   >
 }
@@ -47,15 +44,8 @@ const showRules = ref(false)
 const selected = ref('')
 const groupQuery = ref('')
 const search = ref('')
-const promotion = ref('*')
 const loadError = ref('')
 const fetchingRule = ref(false)
-const FREE_OPTIONS = [
-  { value: '', label: '全部' },
-  { value: '1.0 1.0', label: '普通' },
-  { value: '1.0 0.0', label: '免费' },
-  { value: '2.0 0.0', label: '2X免费' }
-]
 const PRI_OPTIONS = Array.from({ length: 20 }, (_, i) => i + 1)
 
 const ruleDialog = ref(false)
@@ -69,7 +59,6 @@ const ruleForm = reactive({
   rule_include: '',
   rule_exclude: '',
   rule_sizelimit: '',
-  rule_free: ''
 })
 const groupDialog = ref(false)
 const groupSaving = ref(false)
@@ -91,10 +80,6 @@ const sizeError = computed(() => {
   return max && Number(min) > Number(max) ? '下限不能大于上限' : ''
 })
 
-const promotionOptions = [
-  { label: '全部促销', value: '*' },
-  ...FREE_OPTIONS.map((option) => (option.value ? option : { label: '不限促销', value: '' }))
-]
 const custom = computed<DisplayGroup[]>(() =>
   groups.value.map((group) => ({
     ...group,
@@ -113,7 +98,6 @@ const builtin = computed<DisplayGroup[]>(() =>
       group: group.id,
       pri: Number(rule.priority),
       size: rule.size_limit || '',
-      free: rule.note || ''
     }))
   }))
 )
@@ -132,18 +116,15 @@ const rows = computed(() => {
       ...rule,
       includes: splitArr(rule.include),
       excludes: splitArr(rule.exclude),
-      promotionLabel: rule.free_text || FREE_OPTIONS.find((option) => option.value === rule.free)?.label || '全部'
     }))
     .filter(
       (rule) =>
-        (promotion.value === '*' || promotion.value === (rule.free || '')) &&
         [rule.name, ...rule.includes, ...rule.excludes].some((text) => text.toLowerCase().includes(term))
     )
     .sort((a, b) => a.pri - b.pri)
 })
 function clearFilters() {
   search.value = ''
-  promotion.value = '*'
 }
 watch(selected, clearFilters)
 function choose(group: DisplayGroup) {
@@ -203,7 +184,6 @@ function openAddRule(group: RuleGroup) {
     rule_include: '',
     rule_exclude: '',
     rule_sizelimit: '',
-    rule_free: ''
   })
   ruleDialog.value = true
 }
@@ -226,7 +206,6 @@ async function openEditRule(group: DisplayGroup, rule: FilterRule) {
         rule_include: splitArr(res.info.include).join('\n'),
         rule_exclude: splitArr(res.info.exclude).join('\n'),
         rule_sizelimit: String(res.info.size || ''),
-        rule_free: res.info.free || ''
       })
       ruleDialog.value = true
     } else modal.error(res.msg || '获取规则详情失败')
@@ -250,7 +229,6 @@ async function submitRule() {
       rule_include: ruleForm.rule_include,
       rule_exclude: ruleForm.rule_exclude,
       rule_sizelimit: ruleForm.rule_sizelimit.trim(),
-      rule_free: ruleForm.rule_free
     })
     if (res.code === 0) {
       ruleDialog.value = false
@@ -443,15 +421,6 @@ onMounted(() => load())
           <q-input v-model="search" outlined dense aria-label="搜索规则名称或关键词" placeholder="搜索规则名称或关键词">
             <template #prepend><q-icon name="search" /></template>
           </q-input>
-          <q-select
-            v-model="promotion"
-            :options="promotionOptions"
-            dense
-            outlined
-            emit-value
-            map-options
-            aria-label="促销筛选"
-          />
         </div>
         <table v-if="rows.length" :aria-label="active.name + '过滤规则'">
           <thead>
@@ -460,7 +429,6 @@ onMounted(() => load())
               <th scope="col">规则名称</th>
               <th scope="col">匹配条件</th>
               <th scope="col">大小 (GB)</th>
-              <th scope="col">促销</th>
               <th v-if="!active.builtin" scope="col">操作</th>
             </tr>
           </thead>
@@ -485,10 +453,6 @@ onMounted(() => load())
               <td class="size">
                 {{ rule.size ? String(rule.size).replace(/^,/, '0,').replace(',', '–') : '不限' }}
                 <span v-if="rule.size">GB</span>
-              </td>
-              <td class="promo">
-                <span>促销</span>
-                {{ rule.promotionLabel }}
               </td>
               <td v-if="!active.builtin" class="tools">
                 <q-btn
@@ -571,7 +535,7 @@ onMounted(() => load())
                 <template #append><HelpTip text="单行内用 | 分隔可排除任一匹配项。" /></template>
               </q-input>
             </div>
-            <div class="form-grid q-mt-md">
+            <div class="q-mt-md">
               <q-input
                 v-model="ruleForm.rule_sizelimit"
                 :error="!!sizeError"
@@ -581,15 +545,6 @@ onMounted(() => load())
                 label="大小限制（GB）"
                 placeholder="如 1,10"
                 hint="用英文逗号分隔上下限，留空不限"
-              />
-              <q-select
-                v-model="ruleForm.rule_free"
-                outlined
-                dense
-                emit-value
-                map-options
-                label="促销"
-                :options="FREE_OPTIONS"
               />
             </div>
             <div v-if="initGroups.length" class="template-section">
@@ -847,9 +802,6 @@ nav button[aria-current='true'],
   flex: 1 1 220px;
   max-width: 420px;
 }
-.filters .q-select {
-  width: 10rem;
-}
 table {
   width: 100%;
   border-collapse: collapse;
@@ -876,9 +828,6 @@ thead th:nth-child(2) {
 }
 thead th:nth-child(4) {
   width: 14%;
-}
-thead th:nth-child(5) {
-  width: 11%;
 }
 .conditions {
   width: 32%;
@@ -910,8 +859,7 @@ code {
   color: #ffaa88;
 }
 .priority span,
-.size span,
-.promo span {
+.size span {
   display: none;
 }
 .tools {
@@ -953,14 +901,12 @@ code {
     justify-self: end;
   }
   .priority,
-  .size,
-  .promo {
+  .size {
     color: var(--text-secondary);
     font-size: 0.8125rem;
   }
   .priority span,
-  .size span,
-  .promo span {
+  .size span {
     display: inline;
   }
   .conditions {
@@ -968,13 +914,12 @@ code {
     grid-column: 1/-1;
     max-width: none;
   }
-  .size,
-  .promo {
+  .size {
     grid-column: 1;
   }
   .tools {
     grid-column: 2;
-    grid-row: 3/5;
+    grid-row: 3;
     justify-self: end;
   }
 }

@@ -56,7 +56,6 @@ export const recognitionReasonLabels: Record<string, string> = {
   unsafe_recognition_master_key_permissions: '识别主密钥权限不安全，请将文件权限设为 0600',
   invalid_recognition_master_key: '识别主密钥格式无效，请恢复原主密钥',
   recognition_secret_decryption_failed: 'API Key 解密失败，请核对原主密钥或重新配置凭据',
-  indexer_seeders_zero: '索引器过滤：做种数为零',
   local_parse_no_name: '本地解析未得到名称',
   indexer_type_mismatch: '索引器过滤：媒体类型不匹配',
   indexer_filter_rejected: '索引器规则过滤拒绝',

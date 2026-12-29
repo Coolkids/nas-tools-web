@@ -61,9 +61,9 @@ function textFromElement(element: Element | null): string {
 }
 
 const FIELD_LABELS = [
-  '种子名称', '种子链接', '错误信息', '源路径', '做种数', 'Hit&Run',
+  '种子名称', '种子链接', '错误信息', '源路径', '做种数',
   '总大小', '评分', '站点', '来自', '任务', '用户', '质量', '大小',
-  '促销', '类型', '类别', '描述', '原因', '文件', '种子'
+  '类型', '类别', '描述', '原因', '文件', '种子'
 ]
 
 const FIELD_KEY_MAP: Record<string, string> = {

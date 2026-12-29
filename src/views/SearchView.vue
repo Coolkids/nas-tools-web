@@ -31,13 +31,11 @@ const router = useRouter()
 const narrow = ref($q.screen.width < 1040)
 const inDetail = computed(() => narrow.value && route.hash === '#results' && !!selectedTask.value)
 const showResults = computed(() => !narrow.value || inDetail.value)
-const promotion = ref('')
-const promotions = [{ label: '全部促销', value: '' }, { label: '免费', value: 'free' }, { label: '下载折扣', value: 'discount' }, { label: '上传加成', value: 'upload' }]
 const taskList = ref<HTMLElement>()
 const resultHeading = ref<HTMLElement>()
 let listTop = 0
 let pageTop = 0
-const savedFilters = new Map<string, { sites: string[]; name: string; promotion: string }>()
+const savedFilters = new Map<string, { sites: string[]; name: string }>()
 const finished = (task: SearchTaskItem) => ['success', 'failed'].includes(task.status)
 function backToTasks() {
   if (window.history.state?.searchDetail) router.back()
@@ -64,9 +62,6 @@ let pollActive = false
 const uniqueSites = computed(() => Array.from(new Set(taskResults.value.map((item) => item.site).filter(Boolean))).sort())
 const filteredResults = computed(() => {
   let results = taskResults.value
-  if (promotion.value === 'free') results = results.filter(item => item.download_volume_factor === 0)
-  if (promotion.value === 'discount') results = results.filter(item => item.download_volume_factor > 0 && item.download_volume_factor < 1)
-  if (promotion.value === 'upload') results = results.filter(item => item.upload_volume_factor > 1)
   if (siteFilter.value?.length) results = results.filter((item) => siteFilter.value.includes(item.site))
   const query = (nameFilter.value || '').trim().toLowerCase()
   if (query) results = results.filter((item) => (item.torrent_name || '').toLowerCase().includes(query))
@@ -152,7 +147,7 @@ function onVisibilityChange() {
   }
 }
 
-async function runSearch(params: SearchParams, promo = '') {
+async function runSearch(params: SearchParams) {
   if (searching.value) return
   searching.value = true
   try {
@@ -168,7 +163,6 @@ async function runSearch(params: SearchParams, promo = '') {
       status: response.status === 'running' ? 'running' : 'queued',
       start_time: '', end_time: '', message: ''
     }, true)
-    promotion.value = promo
     await fetchTaskList({ notify: true })
   } catch (error) {
     modal.error(error instanceof Error ? error.message : '搜索请求失败')
@@ -238,32 +232,19 @@ function selectTask(task: SearchTaskItem, reset = false) {
   }
   if (!reset && selectedTask.value?.keyword === task.keyword) return
   if (selectedTask.value) savedFilters.set(selectedTask.value.keyword, {
-    sites: siteFilter.value || [], name: nameFilter.value || '', promotion: promotion.value
+    sites: siteFilter.value || [], name: nameFilter.value || ''
   })
   clearResults()
   selectedTask.value = task
   const saved = reset ? undefined : savedFilters.get(task.keyword)
   siteFilter.value = saved?.sites ?? []
   nameFilter.value = saved?.name ?? ''
-  promotion.value = saved?.promotion ?? ''
   if (finished(task)) void loadTaskResult(task.keyword)
 }
 
 watch(narrow, small => {
   if (!small && !selectedTask.value && tasks.value.length && !searching.value) selectTask(tasks.value[0])
 })
-
-function freeText(task: SearchTaskResultItem): string | null {
-  if (!Number.isFinite(task.download_volume_factor)) return null
-  if (task.download_volume_factor === 0) return 'FREE'
-  if (task.download_volume_factor !== 1) return `${Math.round(task.download_volume_factor * 100)}%DL`
-  return null
-}
-
-function uploadText(task: SearchTaskResultItem): string | null {
-  if (Number.isFinite(task.upload_volume_factor) && task.upload_volume_factor !== 1) return `${Math.round(task.upload_volume_factor * 100)}%UL`
-  return null
-}
 
 const downloadDialogVisible = ref(false)
 const pendingTorrent = ref<SearchTaskResultItem | null>(null)
@@ -308,7 +289,7 @@ function onRssSuccess() { modal.success('添加订阅成功'); rssDialogVisible.
 function onRssError(message: string) { modal.error(message || '添加订阅失败') }
 
 const showAdvanced = ref(false)
-const advancedForm = reactive({ type: '', name: '', year: '', season: '', restype: '', pix: '', promotion: '', rule: '' as string | number })
+const advancedForm = reactive({ type: '', name: '', year: '', season: '', restype: '', pix: '', rule: '' as string | number })
 const restypeDict: Record<string, string> = { BLURAY: 'BluRay', REMUX: 'REMUX', DOLBY: 'Dolby', WEB: 'WEB-DL', HDTV: 'HDTV', UHD: 'UHD', HDR: 'HDR', '3D': '3D' }
 const pixDict: Record<string, string> = { '8k': '8K', '4k': '4K', '1080p': '1080p', '720p': '720p' }
 const seasonOptions = computed(() => [{ value: '', label: '全部' }, ...Array.from({ length: 20 }, (_, index) => ({ value: `S${String(index + 1).padStart(2, '0')}`, label: `第${index + 1}季` }))])
@@ -330,7 +311,6 @@ function openAdvancedDialog() {
   advancedForm.season = ''
   advancedForm.restype = ''
   advancedForm.pix = ''
-  advancedForm.promotion = ''
   advancedForm.rule = ''
   void loadFilterRules()
   showAdvanced.value = true
@@ -351,7 +331,7 @@ function doAdvancedSearch() {
   if (advancedForm.rule) filters.rule = advancedForm.rule
   showAdvanced.value = false
   keyword.value = query
-  void runSearch({ search_word: query, filters, unident: true }, advancedForm.promotion)
+  void runSearch({ search_word: query, filters, unident: true })
 }
 
 function readInitialSearch(): SearchParams | null {
@@ -466,11 +446,10 @@ onBeforeUnmount(() => {
               <div class="filters">
                 <q-input v-model="nameFilter" outlined dense clearable label="筛选资源名称" />
                 <q-select v-model="siteFilter" outlined dense multiple clearable :options="uniqueSites" label="站点" :display-value="siteFilter?.join('、')" />
-                <q-select v-model="promotion" outlined dense :options="promotions" emit-value map-options label="促销" />
                 <small>{{ filteredResults.length }} 条</small>
               </div>
               <div v-if="!filteredResults.length" class="empty">没有匹配的资源
-                <q-btn flat color="primary" label="清空筛选" @click="siteFilter = []; nameFilter = ''; promotion = ''" />
+                <q-btn flat color="primary" label="清空筛选" @click="siteFilter = []; nameFilter = ''" />
               </div>
               <template v-else>
                 <div class="resource labels" aria-hidden="true"><span>资源名称</span><span>站点</span><span>大小</span><span>做种</span><span>操作</span></div>
@@ -483,10 +462,8 @@ onBeforeUnmount(() => {
                           <summary>{{ item.title || '资源说明' }}</summary>{{ item.description }}
                         </details>
                         <span v-if="item.type === 'MOV' || item.type === 'TV'" class="tag">{{ item.type === 'MOV' ? '电影' : '剧集' }}</span>
-                        <span v-if="freeText(item)" class="tag">{{ freeText(item) }}</span>
-                        <span v-if="uploadText(item)" class="tag">{{ uploadText(item) }}</span>
                       </div>
-                      <span>{{ item.site }}</span><span>{{ item.size }}</span><span><span class="seed-label">做种 </span>{{ item.seeders ?? '—' }}</span>
+                      <span>{{ item.site }}</span><span>{{ item.size }}</span><span><span class="seed-label">做种 </span>{{ item.seeders != null && item.seeders >= 0 ? item.seeders : '—' }}</span>
                       <div class="actions">
                         <q-btn flat round icon="open_in_new" aria-label="查看站点" :disable="!item.pageurl" @click="openPage(item.pageurl)" />
                         <q-btn unelevated color="primary" label="下载" @click="openTorrent(item)" />
@@ -521,7 +498,6 @@ onBeforeUnmount(() => {
             <q-select v-model="advancedForm.season" outlined label="季" :options="seasonOptions" emit-value map-options />
             <q-select v-model="advancedForm.restype" outlined label="质量" :options="[{ label: '全部', value: '' }, ...Object.entries(restypeDict).map(([value, label]) => ({ label, value }))]" emit-value map-options />
             <q-select v-model="advancedForm.pix" outlined label="分辨率" :options="[{ label: '全部', value: '' }, ...Object.entries(pixDict).map(([value, label]) => ({ label, value }))]" emit-value map-options />
-            <q-select v-model="advancedForm.promotion" outlined label="促销（结果筛选）" :options="promotions" emit-value map-options />
             <q-select v-model="advancedForm.rule" outlined label="规则" :options="[{ id: '', name: '全部' }, ...filterRules]" option-label="name" option-value="id" emit-value map-options />
           </q-card-section>
           <q-card-actions align="right"><q-btn flat label="取消" v-close-popup /><q-btn color="primary" unelevated type="submit" label="开始搜索" :loading="searching" /></q-card-actions>
@@ -557,7 +533,7 @@ small, .meta, .task-info, summary, .labels, .empty { color: var(--text-secondary
 .poster { flex: 0 0 72px; }
 summary { cursor: pointer; padding-block: 4px; overflow-wrap: anywhere; }
 .filters > * { min-width: 0; }
-.filters { grid-template-columns: minmax(0, 2fr) minmax(0, 1.3fr) minmax(0, 1fr) auto; padding: 8px 16px 16px; }
+.filters { grid-template-columns: minmax(0, 2fr) minmax(0, 1.3fr) auto; padding: 8px 16px 16px; }
 .resource { grid-template-columns: minmax(0, 1fr) 5rem 5rem 3rem 7rem; padding: 14px 16px; overflow-wrap: anywhere; }
 .labels { background: var(--surface-muted); padding-block: 10px; }
 .actions { justify-content: end; gap: 2px; }
@@ -573,9 +549,8 @@ summary { cursor: pointer; padding-block: 4px; overflow-wrap: anywhere; }
 @container (max-width: 42rem) {
   .search-form, .filters { gap: 8px; }
   .search-form .q-btn { padding-inline: 10px; }
-  .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filters { grid-template-columns: minmax(0, 1fr) auto; }
   .filters > :first-child { grid-column: 1 / -1; }
-  .filters small { grid-column: 1 / -1; }
   .resource { display: flex; flex-wrap: wrap; gap: 8px 12px; font-size: .8125rem; }
   .copy { width: 100%; font-size: .9375rem; }
   .labels { display: none; }
