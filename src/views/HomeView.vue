@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
+import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useDownloadStream } from '@/composables/useDownloadStream'
 import PageHeader from '@/components/PageHeader.vue'
@@ -37,7 +37,8 @@ function useSection<T extends { code: number; reason?: string }>(fetchData: () =
 
 const media = useSection(getLibraryMediacount)
 const space = useSection(getLibrarySpacesize)
-const downloads = useDownloadStream(true)
+const downloadLimit = computed(() => $q.screen.lt.sm ? 1 : 3)
+const downloads = useDownloadStream()
 const stats = useSection(getTransferStatistics)
 const history = useSection(getLibraryPlayhistory)
 const sections = [media, space, stats, history]
@@ -62,11 +63,36 @@ const metrics = computed(() => {
   ].filter(item => item.value != null && item.value !== '')
 })
 
-const tasks = computed(() => (downloads.data?.result ?? []).slice(0, $q.screen.lt.sm ? 1 : 3).map(task => ({
+const tasks = computed(() => downloads.tasks.map(task => ({
   ...task,
+  displayName: task.title || task.name,
   percent: Math.min(100, Math.max(0, Number(task.progress) || 0)),
   status: ['Paused', 'Stopped', 'Stoped'].includes(task.state) ? '已暂停' : task.speed?.split('↑')[0].trim() || task.state
 })))
+const downloadPage = ref(0)
+const downloadPages = computed(() => {
+  const size = downloadLimit.value
+  return Array.from({ length: Math.ceil(tasks.value.length / size) }, (_, index) =>
+    tasks.value.slice(index * size, (index + 1) * size))
+})
+const downloadRange = computed(() => {
+  const start = downloadPage.value * downloadLimit.value + 1
+  const end = Math.min(start + downloadLimit.value - 1, tasks.value.length)
+  return `${start === end ? start : `${start}–${end}`} / ${tasks.value.length}`
+})
+const motionAllowed = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const autoRotate = ref(motionAllowed)
+const hovering = ref(false)
+watch([downloadLimit, () => downloadPages.value.length], ([size, length], [oldSize]) => {
+  // 屏幕宽度变化时保留当前首条任务，任务减少时回到最后一个有效页。
+  downloadPage.value = Math.max(0, Math.min(Math.floor(downloadPage.value * oldSize / size), length - 1))
+})
+function moveDownloads(direction: number) {
+  autoRotate.value = false
+  const length = downloadPages.value.length
+  downloadPage.value = (downloadPage.value + direction + length) % length
+}
+
 const capacity = computed(() => Number.parseFloat(space.data?.TotalSpace?.replace(/,/g, '') || '') > 0)
 const used = computed(() => {
   const value = Number.parseFloat(String(space.data?.UsedPercent))
@@ -147,14 +173,33 @@ async function syncMediaLibrary() {
         </template>
       </OverviewSection>
 
-      <OverviewSection class="downloads" title="正在下载" :state="downloads.state" :empty="tasks.length ? '' : '当前没有下载任务'" @retry="downloads.reload">
-        <template #action><RouterLink to="/downloading">查看全部{{ downloads.data?.total ? '（' + downloads.data.total + '）' : '' }}</RouterLink></template>
-        <RouterLink v-for="task in tasks" :key="task.id" class="task" to="/downloading">
-          <span class="filename" :title="task.name">{{ task.name }}</span>
-          <span>{{ task.percent }}%</span>
-          <span class="speed" :title="task.status">{{ task.status }}</span>
-          <q-linear-progress rounded size="6px" :value="task.percent / 100" :aria-label="task.name" />
-        </RouterLink>
+      <OverviewSection class="downloads" :title="downloads.title" :state="downloads.state" :empty="tasks.length ? '' : '当前没有下载任务'" @retry="downloads.reload">
+        <template #action><RouterLink to="/downloading">查看全部</RouterLink></template>
+        <div role="group" aria-roledescription="轮播" aria-label="下载任务"
+             @mouseenter="hovering = true" @mouseleave="hovering = false"
+             @keydown.left.prevent="moveDownloads(-1)" @keydown.right.prevent="moveDownloads(1)">
+          <q-carousel v-model="downloadPage" class="download-carousel" :height="downloadPages.length > 1 ? `calc(${downloadLimit * 1.5}rem + ${downloadLimit * 30}px)` : 'auto'"
+                      :animated="motionAllowed" infinite :swipeable="downloadPages.length > 1"
+                      :autoplay="autoRotate && !hovering && downloadPages.length > 1 ? 7000 : false"
+                      @focusin="autoRotate = false" @touchstart.passive="autoRotate = false">
+            <q-carousel-slide v-for="(group, index) in downloadPages" :key="index" :name="index"
+                              class="download-slide" :aria-label="`第 ${index + 1} 页，共 ${downloadPages.length} 页`">
+              <RouterLink v-for="task in group" :key="task.id" class="task" to="/downloading">
+                <span class="filename" :title="task.name">{{ task.displayName }}</span>
+                <span>{{ task.percent }}%</span>
+                <span class="speed" :title="task.status">{{ task.status }}</span>
+                <q-linear-progress rounded size="6px" :value="task.percent / 100" :aria-label="task.displayName" />
+              </RouterLink>
+            </q-carousel-slide>
+          </q-carousel>
+          <div v-if="downloadPages.length > 1" class="download-controls">
+            <q-btn flat round dense :icon="autoRotate ? 'pause' : 'play_arrow'"
+                   :aria-label="autoRotate ? '暂停轮播' : '开始轮播'" @click="autoRotate = !autoRotate" />
+            <q-btn flat round dense icon="chevron_left" aria-label="上一页下载任务" @click="moveDownloads(-1)" />
+            <span :aria-live="autoRotate ? 'off' : 'polite'" aria-atomic="true">{{ downloadRange }}</span>
+            <q-btn flat round dense icon="chevron_right" aria-label="下一页下载任务" @click="moveDownloads(1)" />
+          </div>
+        </div>
       </OverviewSection>
 
       <OverviewSection class="storage" title="存储空间" :state="space.state" :empty="capacity ? '' : '暂无容量信息'" @retry="space.reload">
@@ -240,7 +285,12 @@ dt, .muted, .speed, .remaining, small, th { color: var(--text-secondary); }
 dd { margin: 4px 0 0; font-size: clamp(1.35rem, 2.5cqi, 2rem); line-height: 1.25; font-weight: 600; }
 a { color: var(--q-primary); text-decoration: none; }
 a:hover, .shortcuts a:hover > span { text-decoration: underline; }
-.task { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 28%); align-items: center; gap: 8px 12px; padding-block: 8px; color: inherit; }
+.download-carousel { background: transparent; color: inherit; }
+.download-carousel .download-slide { padding: 0; }
+.download-controls { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--text-secondary); }
+.download-controls span { min-width: 5em; font-size: .8125rem; text-align: center; }
+.download-controls .q-btn { min-width: 36px; min-height: 36px; }
+.task { line-height: 1.5rem; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 28%); align-items: center; gap: 8px 12px; padding-block: 8px; color: inherit; }
 .filename, .speed { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .speed { text-align: end; font-size: .8125rem; }
 .task .q-linear-progress { grid-column: 1 / -1; }

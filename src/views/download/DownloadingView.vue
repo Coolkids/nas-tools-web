@@ -11,7 +11,6 @@ import { ptStart, ptStop, ptRemove, type DownloadTask } from '@/api/download'
 const modal = useModalStore()
 const downloads = useDownloadStream()
 const loading = computed(() => downloads.state === 'loading')
-const list = computed(() => downloads.data?.result ?? [])
 
 const columns: QTableProps['columns'] = [
   { name: 'task', label: '任务', field: (row: DownloadTask) => row.title || row.name, align: 'left' },
@@ -19,8 +18,6 @@ const columns: QTableProps['columns'] = [
   { name: 'state', label: '状态', field: 'state', align: 'left' },
   { name: 'actions', label: '操作', field: 'id', align: 'right' }
 ]
-
-const count = computed(() => list.value.length)
 
 function isStopped(task: DownloadTask) {
   return task.state !== 'Downloading'
@@ -93,7 +90,7 @@ function onAddError(message: string) {
 
 <template>
   <div class="downloading-page">
-    <PageHeader title="正在下载" description="查看下载器中正在进行的任务">
+    <PageHeader :title="downloads.title" description="查看下载器中正在进行的任务">
       <template #actions>
         <q-btn-dropdown color="primary" unelevated icon="add" label="新增下载">
           <q-list>
@@ -114,7 +111,7 @@ function onAddError(message: string) {
     <q-banner v-if="downloads.state === 'failed'" class="text-negative">
       下载进度暂时不可用，可点击刷新重试。
     </q-banner>
-    <q-card v-if="downloads.state === 'ready' && count === 0" flat bordered class="empty-card">
+    <q-card v-if="downloads.state === 'ready' && downloads.tasks.length === 0" flat bordered class="empty-card">
       <q-card-section class="column items-center q-pa-xl text-center">
         <q-icon name="download_done" size="48px" color="grey-5" />
         <div class="text-subtitle1 q-mt-md">当前下载器中没有正在下载的任务</div>
@@ -125,7 +122,7 @@ function onAddError(message: string) {
     <q-card v-else flat bordered class="task-card" :class="{ 'is-loading': loading }">
       <q-table
         v-if="$q.screen.gt.xs"
-        :rows="list"
+        :rows="downloads.tasks"
         :columns="columns"
         row-key="id"
         hide-pagination
@@ -165,7 +162,7 @@ function onAddError(message: string) {
       </q-table>
 
       <div v-else class="mobile-task-list">
-        <q-card v-for="task in list" :key="task.id" flat class="mobile-task">
+        <q-card v-for="task in downloads.tasks" :key="task.id" flat class="mobile-task">
           <q-card-section class="row no-wrap items-center q-pb-sm">
             <PosterPreview v-if="task.image" :src="task.image" ratio=".73" class="task-poster" />
             <q-avatar v-else rounded color="grey-2" text-color="grey-7" icon="movie" class="task-poster" />
