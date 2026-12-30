@@ -94,6 +94,14 @@ const latestBackup = computed(() => info.value?.maintenance_jobs?.database_backu
 const lastBackupResult = computed(() => latestBackup.value?.result || null)
 const sqlite = computed(() => info.value?.sqlite || null)
 const isSqlite = computed(() => activeType.value === 'sqlite')
+const writerStatus = computed(() => {
+  const m = sqlite.value?.performance
+  if (m?.sqlite_write_fault) return '主库写入已暂停'
+  if (m?.sqlite_write_active_seconds == null) return '写队列空闲'
+  const labels: Record<string, string> = { session: '业务事务', scheduler: '定时调度', recognition: '识别记录' }
+  const scope = labels[m.sqlite_write_scope ?? ''] ?? '当前写入'
+  return `${scope}已占用 ${m.sqlite_write_active_seconds.toFixed(2)} 秒`
+})
 const performanceRows = computed(() => {
   const m = isSqlite.value && sqlite.value?.performance
   if (!m) return []
@@ -108,6 +116,11 @@ const performanceRows = computed(() => {
     { label: '旧快照冲突', value: m.sqlite_busy_snapshot_errors ?? '—', note: '已计入锁冲突' },
     { label: '入队前拦截', value: m.sqlite_pending_write_conflicts ?? '—', note: '读快照中已有待写对象' },
     { label: '未授权写入拦截', value: m.sqlite_unguarded_writes ?? '—', note: '未进入受管写事务' },
+    ...(m.sqlite_write_slow_count == null ? [] : [
+      { label: '慢写入（≥ 1 秒）', value: m.sqlite_write_slow_count, note: `最长占用 ${duration(m.sqlite_write_longest_seconds ?? 0)}` },
+      { label: '写入超时', value: m.sqlite_write_execution_timeouts, note: `执行期限 ${m.sqlite_write_timeout_seconds} 秒 · 暂缓清理 ${m.sqlite_write_deferred} 次` },
+      { label: '事务重试', value: m.retries, note: `回滚失败 ${m.sqlite_write_rollback_failures} 次` }
+    ]),
     { label: 'SQL 执行成功', value: m.sql_count.toLocaleString('zh-CN'), note: `执行错误 ${m.sql_errors} 次` }
   ]
 })
@@ -719,9 +732,14 @@ defineExpose({ refresh, confirmLeave })
           <div class="text-subtitle1">SQLite 性能</div>
           <div class="metric-foot">主库 · 当前进程启动以来的统计，点击“刷新统计”更新。获准写入次数包含后续回滚的事务。</div>
         </div>
-        <span class="text-caption">{{ sqlite.performance.sqlite_write_active_seconds === null
-          ? '写队列空闲' : `当前写入已占用 ${(sqlite.performance.sqlite_write_active_seconds * 1000).toFixed(0)} ms` }}</span>
+        <span class="text-caption">{{ writerStatus }}</span>
       </div>
+      <q-banner v-if="sqlite.performance.sqlite_write_fault" dense rounded role="alert" class="db-error q-mb-md">
+        无法确认写连接已释放，已停止主库写入。请检查日志并重启服务。
+      </q-banner>
+      <q-banner v-else-if="sqlite.performance.sqlite_write_congested" dense rounded role="status" class="db-task-banner q-mb-md">
+        写入拥塞，已暂缓新的历史清理批次。当前事务结束后自动解除限制。
+      </q-banner>
       <dl class="performance-grid">
         <div v-for="row in performanceRows" :key="row.label">
           <dt class="metric-label">{{ row.label }}</dt>

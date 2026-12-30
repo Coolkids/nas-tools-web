@@ -69,6 +69,16 @@ export interface DatabaseInfo {
     performance?: {
       sqlite_write_waiting: number
       sqlite_write_capacity: number
+      sqlite_write_slow_count?: number
+      sqlite_write_longest_seconds?: number
+      sqlite_write_execution_timeouts?: number
+      sqlite_write_timeout_seconds?: number
+      sqlite_write_congested?: boolean
+      sqlite_write_fault?: boolean
+      sqlite_write_scope?: string | null
+      sqlite_write_deferred?: number
+      sqlite_write_rollback_failures?: number
+      retries?: number
       sqlite_write_peak: number
       sqlite_write_count: number
       sqlite_write_last_minute: number
