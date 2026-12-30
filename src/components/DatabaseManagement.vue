@@ -94,6 +94,23 @@ const latestBackup = computed(() => info.value?.maintenance_jobs?.database_backu
 const lastBackupResult = computed(() => latestBackup.value?.result || null)
 const sqlite = computed(() => info.value?.sqlite || null)
 const isSqlite = computed(() => activeType.value === 'sqlite')
+const performanceRows = computed(() => {
+  const m = isSqlite.value && sqlite.value?.performance
+  if (!m) return []
+  const duration = (seconds: number, count = 1) =>
+    count ? (seconds * 1000 / count).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + ' ms' : '—'
+  return [
+    { label: '当前排队 / 容量', value: `${m.sqlite_write_waiting} / ${m.sqlite_write_capacity}`, note: `排队峰值 ${m.sqlite_write_peak}` },
+    { label: '近一分钟获准写入', value: `${m.sqlite_write_last_minute} 次`, note: `累计获准 ${m.sqlite_write_count} 次` },
+    { label: '平均排队耗时', value: duration(m.sqlite_write_wait_seconds, m.sqlite_write_count), note: `最长 ${m.sqlite_write_count ? duration(m.sqlite_write_max_wait_seconds) : '—'}` },
+    { label: '平均 SQL 耗时', value: duration(m.sql_seconds, m.sql_count), note: `最长 ${m.sql_count ? duration(m.sql_max_seconds) : '—'}` },
+    { label: '排队超时 / 队满拒绝', value: `${m.sqlite_write_timeouts} / ${m.sqlite_write_rejected}`, note: `锁冲突 ${m.sqlite_busy_errors} 次` },
+    { label: '旧快照冲突', value: m.sqlite_busy_snapshot_errors ?? '—', note: '已计入锁冲突' },
+    { label: '入队前拦截', value: m.sqlite_pending_write_conflicts ?? '—', note: '读快照中已有待写对象' },
+    { label: '未授权写入拦截', value: m.sqlite_unguarded_writes ?? '—', note: '未进入受管写事务' },
+    { label: 'SQL 执行成功', value: m.sql_count.toLocaleString('zh-CN'), note: `执行错误 ${m.sql_errors} 次` }
+  ]
+})
 const reclaimSummary = computed(() => task.value?.kind === 'database_space_reclaim'
   ? task.value.result as { before?: { database_size_bytes?: number; wal_size_bytes?: number }; after?: { database_size_bytes?: number; wal_size_bytes?: number; freed_bytes?: number }; vacuum_completed?: boolean } | null
   : null)
@@ -696,6 +713,23 @@ defineExpose({ refresh, confirmLeave })
       <q-card flat bordered class="metric-card"><div class="metric-label">最近完整备份</div><div class="metric-value metric-value-small">{{ lastBackupResult ? bytes(Number(lastBackupResult.size_bytes)) : '暂无' }}</div><div class="metric-foot">{{ formatDate(lastBackupResult?.created_at || latestBackup?.updated_at) }}</div></q-card>
     </div>
 
+    <q-card v-if="performanceRows.length && sqlite?.performance" flat bordered class="db-section-card q-mb-md">
+      <div class="section-heading statistics-heading">
+        <div>
+          <div class="text-subtitle1">SQLite 性能</div>
+          <div class="metric-foot">主库 · 当前进程启动以来的统计，点击“刷新统计”更新。获准写入次数包含后续回滚的事务。</div>
+        </div>
+        <span class="text-caption">{{ sqlite.performance.sqlite_write_active_seconds === null
+          ? '写队列空闲' : `当前写入已占用 ${(sqlite.performance.sqlite_write_active_seconds * 1000).toFixed(0)} ms` }}</span>
+      </div>
+      <dl class="performance-grid">
+        <div v-for="row in performanceRows" :key="row.label">
+          <dt class="metric-label">{{ row.label }}</dt>
+          <dd><strong>{{ row.value }}</strong><div class="metric-foot">{{ row.note }}</div></dd>
+        </div>
+      </dl>
+    </q-card>
+
     <q-banner v-if="task && !terminalStatuses.has(task.status) || task?.status === 'RECOVERY_REQUIRED'" rounded class="db-task-banner q-mb-md">
       <div class="task-heading"><q-icon name="sync" /><strong>{{ task.kind === 'database_migration' ? '数据库切换' : task.kind === 'database_restore' ? '数据库恢复' : task.kind === 'database_backup' ? '完整备份' : task.kind === 'database_space_reclaim' ? '空间回收' : task.kind === 'database_target_prepare' ? 'SQLite 空库准备' : task.kind === 'database_statistics' ? '精确统计' : '备份检查' }}</strong><span>{{ task.stage }} · {{ elapsedLabel(elapsed) }}</span><q-space />
         <q-btn v-if="task.status === 'RESTART_PENDING'" flat dense label="重试重启" @click="retryRestart" />
@@ -842,6 +876,9 @@ defineExpose({ refresh, confirmLeave })
 .metric-value { margin: 9px 0 5px; font-size: 26px; line-height: 32px; font-weight: 650; overflow-wrap: anywhere; }
 .metric-value-small { font-size: 18px; line-height: 28px; }
 .metric-value-small span { color: var(--text-secondary); font-size: 14px; }
+.performance-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 16px; margin: 0; }
+.performance-grid dd { margin: 4px 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.performance-grid strong { font-size: 18px; font-weight: 600; }
 .db-content-grid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(300px, 1fr); align-items: start; gap: 16px; }
 .maintenance-column { display: grid; gap: 16px; min-width: 0; }
 .db-section-card { padding: 18px; min-width: 0; }

@@ -66,6 +66,26 @@ export interface DatabaseInfo {
     measurement_reason?: string
   }
   sqlite?: {
+    performance?: {
+      sqlite_write_waiting: number
+      sqlite_write_capacity: number
+      sqlite_write_peak: number
+      sqlite_write_count: number
+      sqlite_write_last_minute: number
+      sqlite_write_active_seconds: number | null
+      sqlite_write_wait_seconds: number
+      sqlite_write_max_wait_seconds: number
+      sqlite_write_timeouts: number
+      sqlite_write_rejected: number
+      sqlite_busy_errors: number
+      sqlite_busy_snapshot_errors?: number
+      sqlite_pending_write_conflicts?: number
+      sqlite_unguarded_writes?: number
+      sql_count: number
+      sql_seconds: number
+      sql_max_seconds: number
+      sql_errors: number
+    }
     database_file?: string
     database_size_bytes?: number | null
     wal_size_bytes?: number | null
