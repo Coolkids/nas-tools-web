@@ -292,7 +292,7 @@ defineExpose({ confirmLeave, load })
         <q-banner v-if="active === 'execution'" dense class="policy-banner">完整并行执行，不采用渐进早停。各阶段耗时可能重叠，总耗时不能通过相加得出。</q-banner>
         <div v-if="cacheOnly" class="backend-status">
           <div><span>当前自动热刷新</span><strong>{{ snapshot.capabilities.effective_enabled ? '已开启' : '未开启' }}</strong></div>
-          <p :class="{ 'text-warning': snapshot.capabilities.configured_backend !== snapshot.capabilities.actual_backend }">{{ capabilityReason }}<span v-if="snapshot.capabilities.actual_backend === 'memory'"> 自动刷新设置保留，切回支持的后端后按原期望生效。</span></p>
+          <p>{{ capabilityReason }}</p>
         </div>
         <p v-if="active === 'records' && !cleanupOnly" class="policy-banner">{{ recordExplanation }}</p>
         <section v-for="section in basicSections" :key="section.label" class="settings-subsection" :aria-label="section.label">

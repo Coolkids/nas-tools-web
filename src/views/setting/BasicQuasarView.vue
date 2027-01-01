@@ -45,8 +45,8 @@ const groups = [
   { id: 'service', title: '服务', icon: 'schedule', description: '设置定时任务、下载监控和远程搜索行为。' },
   { id: 'security', title: '安全', icon: 'shield', description: '管理 API 密钥和允许发送 Webhook 的来源。' },
   { id: 'ai', title: '媒体识别', icon: 'image_search', description: '管理识别服务和匹配策略。' },
-  { id: 'cache', title: '缓存', icon: 'memory', description: '查看缓存用量，管理存储和识别缓存。' },
-  { id: 'database', title: '数据库', icon: 'storage', description: '管理数据库备份、恢复和空间维护。' },
+  { id: 'cache', title: '缓存', icon: 'memory', description: '查看 Valkey 用量，设置有效期和清理缓存。' },
+  { id: 'database', title: '数据库', icon: 'storage', description: '查看 MongoDB 状态、迁移报告，管理备份与恢复。' },
   { id: 'laboratory', title: '实验室', icon: 'science', description: '试用豆瓣名称联想和 TMDB 代理服务。' }
 ]
 const compact = ref(true)

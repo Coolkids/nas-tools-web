@@ -1,18 +1,5 @@
 import instance, { doAction } from '@/api/request'
 
-export type DatabaseType = 'sqlite' | 'postgresql' | 'mysql' | 'mariadb'
-
-export interface DatabaseCandidate {
-  type: DatabaseType
-  host?: string
-  port?: number
-  name?: string
-  username?: string
-  password?: string
-  connect_timeout?: number
-  ssl?: Record<string, unknown>
-}
-
 export interface DatabaseJob {
   job_id: string
   kind: string
@@ -27,90 +14,31 @@ export interface DatabaseJob {
   events?: Array<{ created_at: number; stage: string; message: string; progress?: number | null }>
 }
 
-export interface DatabaseCheck {
-  ok?: boolean
-  target_preparation_required?: boolean
-  reason?: string
-  check_id?: string
-  source?: Record<string, unknown>
-  target?: Record<string, unknown>
-  capabilities?: Record<string, unknown>
-  target_files?: string[]
-  conflicts?: string[]
-  conflict_count?: number
-}
-
 export interface DatabaseInfo {
-  active?: Record<string, unknown>
-  configured?: Record<string, unknown>
+  active?: { name: string; mode: 'internal' | 'external'; nodes: string[] }
   connected?: boolean
   error?: string
-  schema_revision?: string | null
-  expected_schema_revision?: string | null
+  schema_revision?: number | null
+  expected_schema_revision?: number | null
   server_version?: string | null
   tables?: Record<string, number | null>
   logical_domains?: Record<string, Record<string, number | null>>
-  table_count_mode?: 'estimated' | 'exact'
+  table_count_mode?: 'pending' | 'exact'
   table_count_reasons?: Record<string, string>
   exact_statistics_at?: string | null
   statistics_job?: DatabaseJob | null
-  supports_space_reclaim?: boolean
   statistics_at?: string
   current_job?: DatabaseJob | null
-  pending_database_job?: DatabaseJob | null
+  latest_restore?: DatabaseJob | null
+  latest_backup?: DatabaseJob | null
   maintenance_jobs?: Record<string, DatabaseJob | undefined>
   storage?: {
-    application_data_bytes?: number | null
-    application_index_bytes?: number | null
-    database_size_bytes?: number | null
-    measurement_reason?: string
+    data_bytes?: number
+    index_bytes?: number
+    total_bytes?: number
+    storage_bytes?: number
   }
-  sqlite?: {
-    performance?: {
-      sqlite_write_waiting: number
-      sqlite_write_capacity: number
-      sqlite_write_slow_count?: number
-      sqlite_write_longest_seconds?: number
-      sqlite_write_execution_timeouts?: number
-      sqlite_write_timeout_seconds?: number
-      sqlite_write_congested?: boolean
-      sqlite_write_fault?: boolean
-      sqlite_write_scope?: string | null
-      sqlite_write_deferred?: number
-      sqlite_write_rollback_failures?: number
-      retries?: number
-      sqlite_write_peak: number
-      sqlite_write_count: number
-      sqlite_write_last_minute: number
-      sqlite_write_active_seconds: number | null
-      sqlite_write_wait_seconds: number
-      sqlite_write_max_wait_seconds: number
-      sqlite_write_timeouts: number
-      sqlite_write_rejected: number
-      sqlite_busy_errors: number
-      sqlite_busy_snapshot_errors?: number
-      sqlite_pending_write_conflicts?: number
-      sqlite_unguarded_writes?: number
-      sql_count: number
-      sql_seconds: number
-      sql_max_seconds: number
-      sql_errors: number
-    }
-    database_file?: string
-    database_size_bytes?: number | null
-    wal_size_bytes?: number | null
-    shm_size_bytes?: number | null
-    free_pages_bytes?: number | null
-    page_size?: number | null
-    page_count?: number | null
-    freelist_count?: number | null
-    integrity?: string
-    estimated_reclaimable_bytes?: number | null
-    connections_to_drain?: number
-    reclaim_supported?: boolean
-    reclaim_allowed?: boolean
-    error?: string
-  } | null
+  migration?: { source: string; package: string; tables: Record<string, number> } | null
 }
 
 export function getDatabaseInfo() {
@@ -127,25 +55,6 @@ export function startDatabaseStatisticsRefresh() {
   )
 }
 
-export function checkDatabase(candidate: DatabaseCandidate) {
-  return doAction<{ code: number; msg?: string; check?: DatabaseCheck; job?: DatabaseJob }>('check_database', candidate)
-}
-
-export function prepareSqliteTarget(candidate: DatabaseCandidate & { check_id: string }) {
-  return doAction<{ code: number; msg?: string; job_id?: string; job?: DatabaseJob }>(
-    'prepare_sqlite_migration_target', candidate
-  )
-}
-
-export function startDatabaseMigration(candidate: DatabaseCandidate & {
-  check_id: string
-  confirm_target_exclusive?: boolean
-}) {
-  return doAction<{ code: number; msg?: string; job_id?: string; job?: DatabaseJob }>(
-    'start_database_migration', candidate
-  )
-}
-
 export function getDatabaseJob(jobId: string) {
   return doAction<{ code: number; msg?: string; job?: DatabaseJob }>('get_database_job', { job_id: jobId })
 }
@@ -156,12 +65,6 @@ export function cancelDatabaseJob(jobId: string) {
 
 export function retryDatabaseRestart(jobId: string) {
   return doAction<{ code: number; msg?: string }>('retry_database_restart', { job_id: jobId })
-}
-
-export function startDatabaseSpaceReclaim() {
-  return doAction<{ code: number; msg?: string; job_id?: string; job?: DatabaseJob }>(
-    'start_database_space_reclaim', {}
-  )
 }
 
 export function startDatabaseBackup() {

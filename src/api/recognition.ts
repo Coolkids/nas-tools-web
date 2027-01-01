@@ -105,7 +105,7 @@ export async function downloadRecognitionXlsx(filters: Record<string, string>): 
   return response.data as Blob
 }
 
-export type CacheBackend = 'memory' | 'memory_disk' | 'redis' | 'valkey'
+export type CacheBackend = 'valkey'
 export type RecordMode = 'all' | 'failed' | 'none'
 export type RecognitionStatus = 'QUEUED' | 'RUNNING' | 'MATCHED' | 'PARSED' | 'FAILED' | 'TIMEOUT' | 'REVIEW_REQUIRED' | 'CANCELLED' | 'SKIPPED'
 export type TimeoutStage = 'total' | 'queue' | 'preprocess' | 'anitopy' | 'anitopy_ml' | 'openai' | 'query_plan' | 'tmdb_request' | 'tmdb_stage' | 'rank' | 'episode' | 'fallback'
