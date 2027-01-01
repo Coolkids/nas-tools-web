@@ -50,13 +50,10 @@ jobs:
                 echo "::error::标签 v$version 已指向其他提交，无法重复使用"
                 exit 1
               fi
-              # 允许在打标签后构建失败时重新运行工作流。
+              # 允许重试尚未创建 Release 的已有标签。
               if gh release view "v$version" >/dev/null 2>&1; then
                 continue
               fi
-            else
-              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$commit"
-              git tag "v$version" "$commit"
             fi
 
             # 独立检出标签对应的源码，避免混入后续提交或其他版本的构建产物。
@@ -66,6 +63,7 @@ jobs:
             (
               unset GH_TOKEN
               cd "$work"
+              jq -e --arg version "$version" '.version == $version and .packages[""].version == $version' package-lock.json >/dev/null
               npm ci
               npm run build
               cd dist
@@ -97,5 +95,8 @@ jobs:
               fi
             } > "$notes"
 
-            gh release create "v$version" "$archive" --verify-tag --title "v$version" --notes-file "$notes"
+            gh release create "v$version" "$archive" --target "$commit" --title "v$version" --notes-file "$notes"
+            if ! git show-ref --verify --quiet "$ref"; then
+              git tag "v$version" "$commit"
+            fi
           done
