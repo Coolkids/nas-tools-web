@@ -4,6 +4,7 @@ import { type QTableColumn, useQuasar } from 'quasar'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import StorageStatusCard from '@/components/StorageStatusCard.vue'
+import StorageConnectionSettings from '@/components/StorageConnectionSettings.vue'
 import {
   cancelDatabaseJob, checkDatabaseBackup, checkDatabaseBackupDownload, databaseBackupDownloadUrl,
   getDatabaseInfo, getDatabaseJob, retryDatabaseRestart,
@@ -138,7 +139,7 @@ async function refresh() {
     if (result.code !== 0 || !result.database) throw new Error(result.msg || '读取数据库状态失败')
     info.value = result.database
     const jobs = [result.database.current_job, ...Object.values(result.database.maintenance_jobs || {})].filter((job): job is DatabaseJob => job != null
-        && !['SUCCEEDED', 'CANCELLED', 'READY'].includes(job.status)).sort((a, b) => Number(b.updated_at) - Number(a.updated_at))
+        && job.kind !== 'storage_switch' && !['SUCCEEDED', 'CANCELLED', 'READY'].includes(job.status)).sort((a, b) => Number(b.updated_at) - Number(a.updated_at))
     const current = jobs.find((job) => !terminalStatuses.has(job.status)) || jobs[0]
     if (current && (!task.value || task.value.job_id === current.job_id || (!terminalStatuses.has(current.status) && terminalStatuses.has(task.value.status)))) {
       setTask(current, route.query.tab === 'database')
@@ -407,16 +408,6 @@ async function confirmLeave() {
   return !backupFile.value || Boolean(restoreCheck.value) || await modal.confirm('放弃已选择的备份文件？', '离开数据库管理')
 }
 
-function downloadMigrationReport() {
-  if (!info.value?.migration) return
-  const url = URL.createObjectURL(new Blob([JSON.stringify(info.value.migration, null, 2)], { type: 'application/json' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = 'nastools-migration.json'
-  link.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 0)
-}
-
 onMounted(() => {
   void refresh()
   const jobId = String(route.query.tab === 'database' ? route.query.task || '' : props.taskId || '')
@@ -463,7 +454,7 @@ defineExpose({ refresh, confirmLeave })
           <span v-if="active.nodes.length"> · {{ active.nodes.join('、') }}</span>
           <span v-if="active.mode === 'internal'"> · 配置目录/db/mongodb</span>
         </div>
-        <div class="text-caption">连接由 config.yaml 中的 mongodb 配置，变更后需重启服务。</div>
+        <StorageConnectionSettings kind="mongodb" @changed="refresh" />
       </template>
     </StorageStatusCard>
 
@@ -474,10 +465,6 @@ defineExpose({ refresh, confirmLeave })
       <q-card flat bordered class="metric-card"><div class="metric-label">最近完整备份</div><div class="metric-value metric-value-small">{{ lastBackupResult ? bytes(Number(lastBackupResult.size_bytes)) : '暂无' }}</div><div class="metric-foot">{{ formatDate(lastBackupResult?.created_at || latestBackup?.updated_at) }}</div></q-card>
     </div>
 
-    <q-banner v-if="info?.migration" rounded class="db-success q-mb-md" inline-actions>
-      已从 {{ info.migration.source }} 迁入 MongoDB，完成 {{ Object.keys(info.migration.tables).length }} 项数据校验。
-      <template #action><q-btn flat label="下载迁移报告" @click="downloadMigrationReport" /></template>
-    </q-banner>
     <q-banner v-if="task && !terminalStatuses.has(task.status)" rounded class="db-task-banner q-mb-md">
       <div class="task-heading"><q-icon name="sync" /><strong>{{ task.kind === 'database_restore' ? '数据库恢复' : task.kind === 'database_backup' ? '完整备份' : task.kind === 'database_statistics' ? '精确统计' : '备份检查' }}</strong><span>{{ task.stage }} · {{ elapsedLabel(elapsed) }}</span><q-space />
         <q-btn v-if="task.status === 'RESTART_PENDING'" flat dense label="重试重启" @click="retryRestart" />
@@ -582,7 +569,6 @@ defineExpose({ refresh, confirmLeave })
 .task-heading > span { color: var(--text-secondary); font-size: 12px; }
 .task-message { margin-top: 7px; overflow-wrap: anywhere; }
 .db-error { background: color-mix(in srgb, var(--q-negative) 12%, var(--surface)); color: var(--text-primary); }
-.db-success { background: color-mix(in srgb, var(--q-positive) 12%, var(--surface)); color: var(--text-primary); }
 .empty-note { padding: 18px; color: var(--text-secondary); text-align: center; }
 .readonly-path { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 10px; padding: 14px; border: 1px solid var(--border-subtle); border-radius: 12px; color: var(--text-secondary); }
 .readonly-path span { display: flex; flex-direction: column; gap: 4px; }.readonly-path small { overflow-wrap: anywhere; }

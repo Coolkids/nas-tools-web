@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { type QTableColumn, useQuasar } from 'quasar'
 import StorageStatusCard from '@/components/StorageStatusCard.vue'
+import StorageConnectionSettings from '@/components/StorageConnectionSettings.vue'
 import CacheHotRefreshBadge from '@/components/CacheHotRefreshBadge.vue'
 import DurationInput from '@/components/settings/DurationInput.vue'
 import { formatDuration } from '@/utils/duration'
@@ -199,16 +200,16 @@ defineExpose({ refresh, confirmLeave })
       <q-skeleton type="rect" height="280px" class="cache-loading-table" />
     </div>
     <template v-else>
-    <StorageStatusCard v-if="backend" class="cache-status-card q-mb-md"
-      title="Valkey" :subtitle="backend.mode === 'internal' ? '容器内置服务' : '外部服务'"
-      :status="error ? 'error' : 'ok'" :status-label="error ? '刷新失败' : '连接正常'" icon="storage">
+    <StorageStatusCard class="cache-status-card q-mb-md"
+      title="Valkey" :subtitle="backend?.mode === 'internal' ? '容器内置服务' : backend ? '外部服务' : '连接状态暂不可用'"
+      :status="error ? 'error' : backend ? 'ok' : 'unknown'" :status-label="error ? '刷新失败' : backend ? '连接正常' : '暂不可用'" icon="storage">
       <template #details>
-        <div class="cache-status-details">
+        <div v-if="backend" class="cache-status-details">
           <span>{{ backend.host }}:{{ backend.port }} · DB {{ backend.db }}</span>
           <span>{{ backend.tls ? '已启用 TLS' : '未启用 TLS' }}</span>
-          <span>连接由 config.yaml 中的 valkey 配置，变更后需重启服务。</span>
         </div>
       </template>
+      <template #notice><StorageConnectionSettings kind="valkey" @changed="refresh" /></template>
     </StorageStatusCard>
     <div v-if="backend" class="cache-metrics q-mb-md">
       <q-card flat bordered class="cache-metric"><span>有效条数</span><strong>{{ total.toLocaleString() }}</strong><small>当前活动命名空间</small></q-card>

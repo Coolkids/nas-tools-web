@@ -38,7 +38,6 @@ export interface DatabaseInfo {
     total_bytes?: number
     storage_bytes?: number
   }
-  migration?: { source: string; package: string; tables: Record<string, number> } | null
 }
 
 export function getDatabaseInfo() {

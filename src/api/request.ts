@@ -94,11 +94,12 @@ export function redirectToLogin(): void {
  * @param params 业务参数对象，会被 JSON.stringify 后放进 data 字段
  * @returns      后端返回的原始 JSON 对象
  */
-export async function doAction<T = DoResult>(cmd: string, params: object = {}): Promise<T> {
+export async function doAction<T = DoResult>(cmd: string, params: object = {}, options?: Pick<AxiosRequestConfig, 'timeout'>): Promise<T> {
   const form = new URLSearchParams()
   form.append('cmd', cmd)
   form.append('data', JSON.stringify(params))
   const resp = await instance.post<T>(`/do?random=${Math.random()}`, form, {
+    ...options,
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
   })
   const result = resp.data as unknown as DoResult
