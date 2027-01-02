@@ -30,13 +30,21 @@ jobs:
             git show "$1:package.json" | jq -er '.version | strings | select(length > 0)'
           }
 
+          lock_matches() {
+            git show "$1:package-lock.json" | jq -e --arg version "$2" \
+              '.version == $version and .packages[""].version == $version' >/dev/null
+          }
+
           # 沿主线逐个比较，避免一次推送多个提交时把标签打在后续提交上。
-          commits=$(git rev-list --first-parent --reverse "$BEFORE..$GITHUB_SHA" -- package.json)
+          commits=$(git rev-list --first-parent --reverse "$BEFORE..$GITHUB_SHA" -- package.json package-lock.json)
           for commit in $commits; do
             previous=$(read_version "$commit^1")
             version=$(read_version "$commit")
             if [[ "$version" == "$previous" ]]; then
-              continue
+              # 版本号未变时，仅在补齐锁文件版本的提交上恢复发布。
+              if lock_matches "$commit^1" "$version" || ! lock_matches "$commit" "$version"; then
+                continue
+              fi
             fi
 
             if [[ ! "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
@@ -56,6 +64,11 @@ jobs:
               fi
             fi
 
+            if ! lock_matches "$commit" "$version"; then
+              echo "::error file=package-lock.json::$commit 的锁文件顶层和根包版本必须与 package.json 一致，预期为 $version"
+              exit 1
+            fi
+
             # 独立检出标签对应的源码，避免混入后续提交或其他版本的构建产物。
             work="$RUNNER_TEMP/$commit"
             archive="$RUNNER_TEMP/nas-tools-web-v$version.zip"
@@ -63,7 +76,6 @@ jobs:
             (
               unset GH_TOKEN
               cd "$work"
-              jq -e --arg version "$version" '.version == $version and .packages[""].version == $version' package-lock.json >/dev/null
               npm ci
               npm run build
               cd dist
