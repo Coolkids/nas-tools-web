@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScheduleMode from '@/components/settings/ScheduleMode.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import TokenDashboard from './TokenDashboard.vue'
@@ -61,7 +62,9 @@ const fields = computed(() => settingsFields.filter(field => props.cacheOnly ? f
       help: tmdbGenresLoading.value ? '正在从 TMDB 加载类别…仅提供有限加权。' : tmdbGenresError.value
         ? `无法从 TMDB 获取类别：${tmdbGenresError.value}。仅提供有限加权。` : field.help }
     : field))
-const visibleFields = computed(() => fields.value.filter(field => field.group === active.value))
+const cleanupCronMode = ref(false)
+const visibleFields = computed(() => fields.value.filter(field => field.group === active.value
+  && !(cleanupCronMode.value && field.path === 'recognition.records.cleanup.interval_hours')))
 function sections(items: SettingsField[]) {
   const grouped = new Map<string, SettingsField[]>()
   for (const item of items) { const label = fieldSection(item); grouped.set(label, [...(grouped.get(label) || []), item]) }
@@ -103,6 +106,7 @@ function apply(response: RecognitionSettingsResponse, preserve = false) {
   statusReadFailed.value = false
   snapshot.value = response
   draft.value = mergeSettings(response, patch)
+  cleanupCronMode.value = Boolean(draft.value.recognition.records.cleanup.cron)
   errors.value = {}; error.value = ''; conflict.value = false
   formRevision.value++
   probeResult.value = undefined
@@ -136,6 +140,16 @@ async function load(preserve = false) {
 function disabled(field: SettingsField) {
   return busy.value || (field.path === preferredGenrePath && tmdbGenresLoading.value)
     || Boolean(field.hot && !snapshot.value?.capabilities.hot_refresh_supported)
+}
+function switchCleanupMode(field: SettingsField, useCron: boolean) {
+  if (!draft.value || !snapshot.value) return
+  cleanupCronMode.value = useCron
+  if (useCron) {
+    // 恢复已保存的周期，避免隐藏的无效输入阻止 Cron 保存。
+    draft.value.recognition.records.cleanup.interval_hours = snapshot.value.recognition.records.cleanup.interval_hours
+    delete errors.value['recognition.records.cleanup.interval_hours']
+  }
+  change(field, useCron ? snapshot.value.recognition.records.cleanup.cron || '0 3 * * *' : '')
 }
 function change(field: SettingsField, value: unknown) {
   if (!draft.value) return
@@ -184,6 +198,9 @@ function validate(): boolean {
     const path = 'recognition.matching.weights.title'
     if (!Number.isFinite(sum) || Math.abs(sum - 1) > 1e-9) errors.value[path] = '五项权重总和必须为 1'
     else if (errors.value[path] === '五项权重总和必须为 1') delete errors.value[path]
+  }
+  if (cleanupCronMode.value && draft.value.recognition.records.cleanup.cron?.trim().split(/\s+/).length !== 5) {
+    errors.value['recognition.records.cleanup.cron'] = '请按分、时、日、月、星期填写五项 Cron 表达式'
   }
   const invalid = Object.keys(errors.value)[0]
   if (invalid) { void focusField(invalid); error.value = '请修正标出的字段后再保存。'; return false }
@@ -300,7 +317,12 @@ defineExpose({ confirmLeave, load })
           <div class="recognition-grid">
             <div v-for="item in section.fields" :key="`${formRevision}:${item.path}`" :class="{ 'setting-card': active === 'cache' }">
               <h5 v-if="active === 'cache'" class="setting-card__title">{{ item.label }}</h5>
-              <RecognitionSettingField :field="item" :card-title="active === 'cache'" :model-value="getSetting(draft, item.path)" :error="errors[item.path]" :disable="disabled(item)" @update:model-value="change(item, $event)" @validity="durationValidity(item, $event)" />
+              <ScheduleMode v-if="item.path === 'recognition.records.cleanup.cron'" :data-field="item.path"
+                :use-cron="cleanupCronMode" :cron="draft.recognition.records.cleanup.cron || ''"
+                :disable="busy" :error="errors[item.path]"
+                @update:use-cron="switchCleanupMode(item, $event)"
+                @update:cron="change(item, $event)" />
+              <RecognitionSettingField v-else :field="item" :card-title="active === 'cache'" :model-value="getSetting(draft, item.path)" :error="errors[item.path]" :disable="disabled(item)" @update:model-value="change(item, $event)" @validity="durationValidity(item, $event)" />
             </div>
           </div>
           <div v-if="section.label === 'OpenAI 兼容 API'" class="policy-banner" data-testid="openai-service-help">

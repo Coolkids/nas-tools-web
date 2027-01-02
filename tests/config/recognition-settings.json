@@ -113,6 +113,7 @@
       "cleanup": {
         "enabled": false,
         "interval_hours": 24,
+        "cron": "",
         "retention_value": 30,
         "retention_unit": "day",
         "max_records": 200
@@ -233,6 +234,7 @@
         "cleanup": {
           "enabled": true,
           "interval_hours": 24,
+          "cron": "",
           "retention_value": 30,
           "retention_unit": "day",
           "max_records": 200

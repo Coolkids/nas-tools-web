@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import type { QTableColumn } from 'quasar'
 
+import ScheduleMode from '@/components/settings/ScheduleMode.vue'
 import NameTestResult from '@/components/NameTestResult.vue'
 import RecognitionSettingsPanel from '@/components/recognition/RecognitionSettingsPanel.vue'
 import RecognitionCleanupActions from '@/components/recognition/RecognitionCleanupActions.vue'
@@ -71,8 +72,9 @@ const scheduleDialog = ref(false)
 const scheduleSaving = ref(false)
 const statisticsInterval = ref(12)
 const statisticsIntervalUnit = ref<'hour' | 'day'>('hour')
-const searchMode = ref<'interval' | 'cron'>('interval')
-const searchCron = ref('')
+const useCron = ref(false)
+const cronError = ref('')
+const scheduleCron = ref('')
 const scheduleForm = ref({
   id: '' as ScheduleEditorId | '',
   name: '',
@@ -107,7 +109,7 @@ const icons: Record<string, string> = {
   subscribe_search_all: 'rss_feed', database_statistics: 'storage', recognition_record_cleanup: 'theaters',
   transfer_history_cleanup: 'history', subscription_history_cleanup: 'bookmark_border',
   download_history_cleanup: 'file_download', pttransfer: 'swap_horiz', autoremovetorrents: 'delete_outline',
-  sync: 'folder_open', douban: 'favorite_border', blacklist: 'swap_horiz', rsshistory: 'rss_feed',
+  sync: 'folder_open', blacklist: 'swap_horiz', rsshistory: 'rss_feed',
   search_history_cleanup: 'search', recognition_record_manual_cleanup: 'theaters'
 }
 
@@ -212,6 +214,7 @@ function readStatisticsSchedule(config: AppConfig) {
   const settings = (config.scheduler?.database_statistics || {}) as Record<string, unknown>
   return {
     enabled: settings.enabled === undefined ? true : Boolean(settings.enabled),
+    cron: String(settings.cron || ''),
     value: asDigit(settings.interval_value) || 12,
     unit: settings.interval_unit === 'day' ? 'day' as const : 'hour' as const
   }
@@ -235,7 +238,6 @@ function cleanupConfigPath(editor: CleanupEditorId) {
 
 function buildServices(config: AppConfig): ServiceItem[] {
   const pt = (config.pt || {}) as Record<string, unknown>
-  const douban = (config.douban || {}) as Record<string, unknown>
   const recognition = (config.recognition || {}) as Record<string, unknown>
   const records = (recognition.records || {}) as Record<string, unknown>
   const cleanup = (records.cleanup || {}) as Record<string, unknown>
@@ -248,9 +250,9 @@ function buildServices(config: AppConfig): ServiceItem[] {
   list.push({ id: 'subscribe_search_all', name: '订阅搜索', type: 'scheduler', editable: 'search', interval: searchEnabled ? searchInterval : '未启用', state: searchEnabled })
   const statistics = readStatisticsSchedule(config)
   list.push({ id: 'database_statistics', name: '数据库精确统计', type: 'scheduler', editable: 'database-statistics',
-    interval: `每 ${statistics.value} ${statistics.unit === 'day' ? '天' : '小时'}`, state: statistics.enabled })
+    interval: statistics.cron ? `Cron ${statistics.cron}` : `每 ${statistics.value} ${statistics.unit === 'day' ? '天' : '小时'}`, state: statistics.enabled })
   const cleanupEnabled = Boolean(cleanup.enabled)
-  list.push({ id: 'recognition_record_cleanup', name: '清理过期媒体识别记录', type: 'scheduler', editable: 'recognition-cleanup', interval: `每 ${recognitionSchedule.intervalHours} 小时`, retention: `保留 ${retentionLabel(recognitionSchedule.retentionValue, recognitionSchedule.retentionUnit)}，上限 ${recognitionSchedule.maxRecords} 条`, state: cleanupEnabled })
+  list.push({ id: 'recognition_record_cleanup', name: '清理过期媒体识别记录', type: 'scheduler', editable: 'recognition-cleanup', interval: cleanup.cron ? `Cron ${cleanup.cron}` : `每 ${recognitionSchedule.intervalHours} 小时`, retention: `保留 ${retentionLabel(recognitionSchedule.retentionValue, recognitionSchedule.retentionUnit)}，上限 ${recognitionSchedule.maxRecords} 条`, state: cleanupEnabled })
   const history = (config.history || {}) as Record<string, unknown>
   const historyCleanup = (history.cleanup || {}) as Record<string, unknown>
   const cleanupServices = [
@@ -266,7 +268,7 @@ function buildServices(config: AppConfig): ServiceItem[] {
       name: item.name,
       type: 'scheduler',
       editable: item.editor,
-      interval: `每 ${schedule.intervalHours} 小时`, retention: `保留 ${retentionLabel(schedule.retentionValue, schedule.retentionUnit)}，上限 ${schedule.maxRecords} 条`,
+      interval: settings.cron ? `Cron ${settings.cron}` : `每 ${schedule.intervalHours} 小时`, retention: `保留 ${retentionLabel(schedule.retentionValue, schedule.retentionUnit)}，上限 ${schedule.maxRecords} 条`,
       state: Boolean(settings.enabled)
     })
   }
@@ -274,8 +276,6 @@ function buildServices(config: AppConfig): ServiceItem[] {
   list.push({ id: 'pttransfer', name: '下载文件转移', type: 'scheduler', interval: monitor ? '每 5 分钟' : '未启用', state: monitor })
   list.push({ id: 'autoremovetorrents', name: '自动删种', type: 'scheduler', interval: '需配置删种任务', state: false })
   list.push({ id: 'sync', name: '目录同步', type: 'scheduler', interval: '实时监控', state: true })
-  const doubanInterval = douban.interval
-  list.push({ id: 'douban', name: '豆瓣想看', type: 'scheduler', interval: doubanInterval ? `每 ${doubanInterval} 小时` : '未启用', state: !!doubanInterval })
   list.push({ id: 'blacklist', name: '清理转移缓存', type: 'manual', interval: '清理后允许已转移的文件重新转移', state: false })
   list.push({ id: 'rsshistory', name: '清理RSS缓存', type: 'manual', interval: '清理后可能重新下载已订阅但未入库的资源', state: false })
   list.push({ id: 'search_history_cleanup', name: '手动清理资源搜索记录', type: 'manual',
@@ -358,42 +358,46 @@ function openScheduleEditor(service: ServiceItem) {
   if (!service.editable) return
   const config = configSnapshot.value
   const pt = (config.pt || {}) as Record<string, unknown>
+  let cron = ''
   if (service.editable === 'database-statistics') {
     const schedule = readStatisticsSchedule(config)
+    cron = schedule.cron
     statisticsInterval.value = schedule.value
     statisticsIntervalUnit.value = schedule.unit
     scheduleForm.value = { ...scheduleForm.value, id: service.editable, name: service.name, enabled: schedule.enabled }
   } else if (service.editable === 'search') {
     const hours = asDigit(pt.search_rss_interval)
-    const cron = hours === null ? String(pt.search_rss_interval ?? '').trim() : ''
-    searchMode.value = cron ? 'cron' : 'interval'
-    searchCron.value = cron || '0 8 * * *'
+    cron = hours === null ? String(pt.search_rss_interval ?? '').trim() : ''
     scheduleForm.value = { id: service.editable, name: service.name,
       enabled: Boolean(cron || hours),
       intervalHours: Math.max(6, hours || 6), retentionValue: 30, retentionUnit: 'day', maxRecords: 200 }
   } else {
     const cleanup = cleanupForEditor(config, service.editable)
+    cron = String(cleanup.cron || '')
     const schedule = readCleanup(cleanup, cleanupDefaultLimits[service.editable])
     scheduleForm.value = { id: service.editable, name: service.name,
       enabled: Boolean(cleanup.enabled), ...schedule }
   }
+  cronError.value = ''
+  useCron.value = Boolean(cron)
+  scheduleCron.value = cron || '0 8 * * *'
   scheduleDialog.value = true
 }
 
 async function saveSchedule() {
   if (scheduleSaving.value) return
   const form = scheduleForm.value
-  if (form.id === 'recognition-cleanup') return // versioned panel owns this policy
+  if (form.id === 'recognition-cleanup') return // 识别清理由独立的版本化配置面板保存
   const items: Record<string, unknown> = {}
+  const cron = useCron.value ? scheduleCron.value.trim() : ''
+  if (useCron.value && (form.enabled || form.id !== 'search') && cron.split(/\s+/).length !== 5) {
+    cronError.value = '请按分、时、日、月、星期填写五项 Cron 表达式'
+    return
+  }
   if (form.id === 'search') {
     if (!form.enabled) {
       items['pt.search_rss_interval'] = 0
-    } else if (searchMode.value === 'cron') {
-      const cron = searchCron.value.trim()
-      if (cron.split(/\s+/).length !== 5) {
-        modal.warning('请按分、时、日、月、星期填写五项 Cron 表达式')
-        return
-      }
+    } else if (useCron.value) {
       items['pt.search_rss_interval'] = cron
     } else {
       const hours = Number(form.intervalHours)
@@ -406,16 +410,19 @@ async function saveSchedule() {
   } else if (form.id === 'database-statistics') {
     const value = Number(statisticsInterval.value)
     const hours = value * (statisticsIntervalUnit.value === 'day' ? 24 : 1)
-    if (!Number.isSafeInteger(value) || value < 1 || !Number.isSafeInteger(hours) || hours < 12) {
+    if (!cron && (!Number.isSafeInteger(value) || value < 1 || !Number.isSafeInteger(hours) || hours < 12)) {
       modal.warning('统计间隔须为正整数，且不能低于 12 小时')
       return
     }
+    items['scheduler.database_statistics.cron'] = cron
     items['scheduler.database_statistics.enabled'] = form.enabled
-    items['scheduler.database_statistics.interval_value'] = value
-    items['scheduler.database_statistics.interval_unit'] = statisticsIntervalUnit.value
+    if (!cron) {
+      items['scheduler.database_statistics.interval_value'] = value
+      items['scheduler.database_statistics.interval_unit'] = statisticsIntervalUnit.value
+    }
   } else if (isCleanupEditor(form.id)) {
     const hours = Number(form.intervalHours)
-    if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
+    if (!cron && (!Number.isInteger(hours) || hours < 1 || hours > 8760)) {
       modal.warning('执行周期须为 1 至 8760 小时')
       return
     }
@@ -431,8 +438,9 @@ async function saveSchedule() {
       return
     }
     const path = cleanupConfigPath(form.id)
+    items[`${path}.cron`] = cron
     items[`${path}.enabled`] = form.enabled
-    items[`${path}.interval_hours`] = hours
+    if (!cron) items[`${path}.interval_hours`] = hours
     items[`${path}.retention_value`] = retention
     items[`${path}.retention_unit`] = form.retentionUnit
     items[`${path}.max_records`] = maxRecords
@@ -638,24 +646,22 @@ onUnmounted(() => {
         <q-card-section v-if="scheduleForm.id === 'recognition-cleanup'"><RecognitionSettingsPanel ref="recognitionSchedule" cleanup-only @saved="recognitionScheduleSaved" /></q-card-section>
         <q-card-section v-else class="q-gutter-y-md">
           <q-toggle v-model="scheduleForm.enabled" color="primary" label="启用定时任务" />
+          <ScheduleMode v-model:use-cron="useCron" v-model:cron="scheduleCron" :error="cronError"
+            :disable="scheduleForm.id === 'search' && !scheduleForm.enabled"
+            @update:cron="cronError = ''" @update:use-cron="cronError = ''" />
           <template v-if="scheduleForm.id === 'search'">
-            <q-select v-model="searchMode" outlined emit-value map-options label="调度方式" :disable="!scheduleForm.enabled"
-              :options="[{ label: '时间间隔', value: 'interval' }, { label: 'Cron 表达式', value: 'cron' }]" />
-            <q-input v-if="searchMode === 'cron'" v-model="searchCron" outlined label="Cron 表达式（分 时 日 月 星期）"
-              :disable="!scheduleForm.enabled" autocomplete="off" spellcheck="false"
-              hint="例如 0 8 * * 1-5 表示周一至周五 08:00，星期日用 0 或 7" />
-            <q-input v-else v-model.number="scheduleForm.intervalHours" outlined type="number" min="6" max="8760" label="运行间隔（小时）" :disable="!scheduleForm.enabled" hint="最短 6 小时，最长 365 天" />
+            <q-input v-if="!useCron" v-model.number="scheduleForm.intervalHours" outlined type="number" min="6" max="8760" label="运行间隔（小时）" :disable="!scheduleForm.enabled" hint="最短 6 小时，最长 365 天" />
           </template>
           <template v-else-if="scheduleForm.id === 'database-statistics'">
-            <div class="text-body2 text-secondary">定时刷新数据库数据概览中的精确记录数，默认每 12 小时执行。12 小时下限仅适用于定时任务；手动刷新可随时执行，关闭定时任务后仍可使用。</div>
-            <div class="row q-col-gutter-x-md">
+            <div class="text-body2 text-secondary">定时刷新数据库数据概览中的精确记录数，默认每 12 小时执行。12 小时下限仅适用于时间间隔模式。关闭定时任务后仍可手动刷新。</div>
+            <div v-if="!useCron" class="row q-col-gutter-x-md">
               <div class="col-7"><q-input v-model.number="statisticsInterval" outlined type="number" :min="statisticsIntervalUnit === 'hour' ? 12 : 1" step="1" label="执行间隔" hint="须为正整数，最短 12 小时" /></div>
               <div class="col-5"><q-select v-model="statisticsIntervalUnit" outlined emit-value map-options label="间隔单位" :options="[{ label: '小时', value: 'hour' }, { label: '天', value: 'day' }]" /></div>
             </div>
           </template>
           <template v-else-if="scheduleForm.id">
             <div class="text-body2 text-secondary">每次执行会清理过期记录，再按记录上限保留最新记录；关闭任务后仍可手动运行清理。</div>
-            <q-input v-model.number="scheduleForm.intervalHours" outlined type="number" min="1" max="8760" label="执行周期（小时）" :disable="!scheduleForm.enabled" hint="范围 1 至 8760 小时" />
+            <q-input v-if="!useCron" v-model.number="scheduleForm.intervalHours" outlined type="number" min="1" max="8760" label="执行周期（小时）" :disable="!scheduleForm.enabled" hint="范围 1 至 8760 小时" />
             <div class="row q-col-gutter-md">
               <div class="col-7"><q-input v-model.number="scheduleForm.retentionValue" outlined type="number" min="1" :max="scheduleForm.retentionUnit === 'month' ? 1200 : 36500" label="数据保存时间" /></div>
               <div class="col-5"><q-select v-model="scheduleForm.retentionUnit" outlined emit-value map-options label="数据保存单位" :options="[{ label: '天', value: 'day' }, { label: '月', value: 'month' }]" /></div>
@@ -780,7 +786,7 @@ th:last-child, .actions { text-align: right; padding-right: 26px; }
 .task-name { display: flex; gap: 11px; align-items: center; }
 .task-name .q-icon { flex: none; font-size: 18px; padding: 7px; box-sizing: content-box; border-radius: 9px; color: var(--q-primary); background: color-mix(in srgb, currentColor 10%, transparent); }
 .task-name [class*="_cleanup"] { color: light-dark(#7953cc,#beabff); }
-.task-name .database_statistics, .task-name .douban { color: light-dark(#078e89,#58d3ca); }
+.task-name .database_statistics { color: light-dark(#078e89,#58d3ca); }
 .task-name .autoremovetorrents { color: var(--muted); }
 .task-name .sync { color: light-dark(#ce771a,#fbb257); }
 .status { width: 12%; }

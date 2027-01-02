@@ -216,12 +216,6 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '目录同步' }
   },
   {
-    path: '/douban',
-    name: 'douban',
-    component: () => import('@/views/setting/DoubanView.vue'),
-    meta: { title: '豆瓣同步' }
-  },
-  {
     path: '/downloader',
     name: 'downloader',
     component: () => import('@/views/setting/DownloaderView.vue'),

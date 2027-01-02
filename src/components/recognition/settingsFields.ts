@@ -71,6 +71,7 @@ export const settingsFields: SettingsField[] = [
   field('records', 'recognition.records.mode', '媒体识别记录类型', 'select', { choices: choices([['记录全部', 'all'], ['只记录失败', 'failed'], ['不记录', 'none']]) }),
   field('records', 'recognition.tracing.stream_enabled', '启用实时识别进度', 'boolean'),
   field('records', 'recognition.records.cleanup.enabled', '定时清理过期识别记录', 'boolean'),
+  field('records', 'recognition.records.cleanup.cron', '调度方式', 'text'),
   field('records', 'recognition.records.cleanup.interval_hours', '清理执行周期（小时）', 'integer', { min: 1, max: 8760 }),
   field('records', 'recognition.records.cleanup.retention_value', '数据保留时间', 'integer', { min: 1, max: 36500 }),
   field('records', 'recognition.records.cleanup.retention_unit', '保留时间单位', 'select', { choices: choices([['天', 'day'], ['月', 'month']]) }),

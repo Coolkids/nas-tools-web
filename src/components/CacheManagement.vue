@@ -83,7 +83,7 @@ const groupNames = {
   'TMDB 榜单': ['TmdbHotMoviesCache', 'TmdbHotTvsCache', 'TmdbNewMoviesCache', 'TmdbNewTvsCache', 'TmdbUpcomingMoviesCache', 'TmdbTrendingCache', 'tmdb_discover'],
   '媒体资料（TMDB、豆瓣、Bangumi）': [
     'tmdb_request', 'TmdbEnTitleCache', 'TmdbSeasonDetailCache',
-    'douban_api', 'douban_detail', 'douban_user', 'bangumi'
+    'douban_api', 'douban_detail', 'bangumi'
   ],
   '图片与网页': ['fanart', 'wallpaper', 'web_request'],
   '资源搜索': ['TorznabCache'],

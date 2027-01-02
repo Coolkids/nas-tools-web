@@ -120,7 +120,7 @@ export interface OpenAIOptions {
   api_key_set?: boolean; secret_revision?: string; credential_status?: string; credential_message?: string | null
 }
 export interface CleanupPolicy {
-  enabled: boolean; interval_hours: number; retention_value: number; retention_unit: 'day' | 'month'; max_records: number
+  enabled: boolean; cron?: string; interval_hours: number; retention_value: number; retention_unit: 'day' | 'month'; max_records: number
 }
 export interface RecognitionConfig {
   pricing: Record<string, string | null>
