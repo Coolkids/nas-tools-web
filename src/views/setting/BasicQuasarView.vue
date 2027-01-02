@@ -48,7 +48,7 @@ const groups = [
   { id: 'security', title: '安全', icon: 'shield', description: '管理 API 密钥和允许发送 Webhook 的来源。' },
   { id: 'ai', title: '媒体识别', icon: 'image_search', description: '管理识别服务和匹配策略。' },
   { id: 'cache', title: '缓存', icon: 'memory', description: '查看 Valkey 用量，设置有效期和清理缓存。' },
-  { id: 'database', title: '数据库', icon: 'storage', description: '查看 MongoDB 状态、迁移报告，管理备份与恢复。' },
+  { id: 'database', title: '数据库', icon: 'storage', description: '查看 MongoDB 状态、集合统计，管理备份与恢复。' },
   { id: 'laboratory', title: '实验室', icon: 'science', description: '试用豆瓣名称联想和 TMDB 代理服务。' }
 ]
 const compact = ref(true)

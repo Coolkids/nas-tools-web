@@ -7,14 +7,13 @@ import { getDatabaseInfo } from '@/api/database'
 vi.mock('@/api/database', async original => ({ ...await original<object>(), getDatabaseInfo: vi.fn() }))
 vi.mock('@/stores/modal', () => ({ useModalStore: () => ({}) }))
 
-it('展示 MongoDB 集合统计、迁移报告及刷新后的外部节点', async () => {
+it('展示 MongoDB 集合统计、定时统计设置及刷新后的外部节点', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: DatabaseManagement }] })
   await router.push('/')
   vi.mocked(getDatabaseInfo)
     .mockResolvedValueOnce({ code: 0, database: {
       active: { name: 'nastools', mode: 'internal', nodes: ['localhost:27017'] },
       server_version: '9.0.9', connected: true,
-      migration: { source: 'sqlite', package: 'abc', tables: { USERS: 23 } },
       logical_domains: { MongoDB: { users: 23 } }, table_count_mode: 'exact',
       storage: { data_bytes: 1024, index_bytes: 512, total_bytes: 2048 }
     } })
@@ -26,13 +25,13 @@ it('展示 MongoDB 集合统计、迁移报告及刷新后的外部节点', asyn
     await flushPromises()
     expect(wrapper.text()).toContain('9.0.9')
     expect(wrapper.text()).toContain('配置目录/db/mongodb')
-    expect(wrapper.text()).toContain('下载迁移报告')
+    expect(wrapper.get('a[href="/service?task=database_statistics"]').text()).toContain('定时统计设置')
     expect(wrapper.text()).toContain('23')
     expect(wrapper.text()).not.toMatch(/NaN|Infinity|SQLite 性能/)
     await wrapper.vm.refresh()
     expect(wrapper.text()).toContain('mongo.lan:27017')
     expect(wrapper.text()).not.toContain('配置目录/db/mongodb')
-    expect(wrapper.text()).not.toContain('下载迁移报告')
+    expect(wrapper.text()).toContain('定时统计设置')
   } finally {
     wrapper.unmount()
   }
