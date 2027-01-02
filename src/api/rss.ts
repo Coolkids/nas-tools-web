@@ -390,3 +390,28 @@ export function downloadRssImportTemplate(type: RssType): Promise<Blob> {
 export function downloadRssImportErrors(jobId: string): Promise<Blob> {
   return downloadBlob(`/rss_import_errors/${encodeURIComponent(jobId)}.xlsx`)
 }
+
+function archiveForm(type: RssType, password: string, operation: 'export' | 'import') {
+  const form = new FormData()
+  form.set('type', type)
+  form.set('password', password)
+  form.set('operation', operation)
+  return form
+}
+
+export async function exportRssArchive(type: RssType, password: string): Promise<Blob> {
+  const { data } = await instance.post<Blob>('/rss_archive', archiveForm(type, password, 'export'), { responseType: 'blob' })
+  if (data.type.includes('application/json')) {
+    throw new Error(JSON.parse(await data.text()).msg || '导出订阅失败')
+  }
+  if (data.type !== 'application/octet-stream') throw new Error('导出失败，请检查登录状态')
+  return data
+}
+
+export async function importRssArchive(type: RssType, password: string, file: File): Promise<RssImportJob> {
+  const form = archiveForm(type, password, 'import')
+  form.set('file', file)
+  const { data } = await instance.post<{ code: number; msg?: string; job?: RssImportJob }>('/rss_archive', form)
+  if (data.code !== 0 || !data.job) throw new Error(data.msg || '导入订阅失败')
+  return data.job
+}

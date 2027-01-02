@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { QTableColumn } from 'quasar'
 import {
+  exportRssArchive,
+  importRssArchive,
   downloadRssImportErrors,
   downloadRssImportTemplate,
   getRssImportStatus,
@@ -14,7 +16,7 @@ import {
   type RssType
 } from '@/api/rss'
 
-const props = defineProps<{ modelValue: boolean; type: RssType }>()
+const props = defineProps<{ modelValue: boolean; type: RssType; archive?: 'export' | 'import' }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void; (e: 'completed'): void; (e: 'error', message: string): void }>()
 
 const visible = computed({ get: () => props.modelValue, set: (value) => emit('update:modelValue', value) })
@@ -27,7 +29,13 @@ const pollTimer = ref<ReturnType<typeof setTimeout> | null>(null)
 const editingRow = ref<RssImportRow | null>(null)
 const editor = reactive<RssImportValues>({ name: '' })
 
-const title = computed(() => props.type === 'TV' ? '电视剧订阅 Excel 导入' : '电影订阅 Excel 导入')
+const password = ref('')
+const confirmation = ref('')
+const archiveError = ref('')
+const exporting = computed(() => props.archive === 'export')
+const compact = computed(() => !!props.archive && !job.value)
+const category = computed(() => props.type === 'TV' ? '电视剧订阅' : '电影订阅')
+const title = computed(() => props.archive ? (exporting.value ? '导出' : '导入') + category.value : category.value + ' Excel 导入')
 const progress = computed(() => job.value?.total ? Math.round(job.value.processed * 100 / job.value.total) : 0)
 const failedRows = computed(() => job.value?.rows.filter((row) => row.status === 'failed') || [])
 const columns: QTableColumn[] = [
@@ -64,6 +72,41 @@ async function poll() {
   } catch (error) {
     emit('error', error instanceof Error ? error.message : '获取导入进度失败')
     pollTimer.value = setTimeout(() => void poll(), 1200)
+  }
+}
+
+function validateArchiveFile(value: File | null) {
+  if (!value) return '请选择订阅文件'
+  return value.size <= 14 * 1024 ** 2 || '文件不能超过 14 MB'
+}
+
+function validatePassword(value: string) {
+  return !!value.trim() || '请输入文件密码'
+}
+
+function validateConfirmation(value: string) {
+  return value === password.value || '两次输入的密码不一致'
+}
+
+async function transferArchive() {
+  if (uploading.value) return
+  archiveError.value = ''
+  uploading.value = true
+  try {
+    if (exporting.value) {
+      const blob = await exportRssArchive(props.type, password.value)
+      download(blob, category.value + '.ntrss')
+      visible.value = false
+    } else if (file.value) {
+      applyJob(await importRssArchive(props.type, password.value, file.value))
+      password.value = ''
+      file.value = null
+      if (job.value?.state === 'running') void poll()
+    }
+  } catch (error) {
+    archiveError.value = error instanceof Error ? error.message : '订阅文件处理失败'
+  } finally {
+    uploading.value = false
   }
 }
 
@@ -158,8 +201,11 @@ async function retryRows(rows: RssImportRow[]) {
 }
 
 watch(visible, (open) => {
-  if (!open) clearPolling()
-  else if (job.value?.state === 'completed') {
+  if (!open) {
+    clearPolling()
+    password.value = confirmation.value = archiveError.value = ''
+    if (props.archive) file.value = null
+  } else if (job.value?.state === 'completed') {
     job.value = null
     file.value = null
   } else if (job.value?.state === 'running') void poll()
@@ -168,16 +214,38 @@ onBeforeUnmount(clearPolling)
 </script>
 
 <template>
-  <q-dialog v-model="visible" :maximized="$q.screen.lt.sm" :full-width="!$q.screen.lt.sm">
-    <q-card class="import-dialog">
+  <q-dialog v-model="visible" :aria-label="title" :persistent="uploading" :maximized="!compact && $q.screen.lt.sm" :full-width="!compact && !$q.screen.lt.sm">
+    <q-card :class="compact ? 'archive-dialog' : 'import-dialog'">
       <q-card-section class="row items-center q-pb-sm">
         <div class="text-h6">{{ title }}</div>
         <q-space />
-        <q-btn flat round dense icon="close" aria-label="关闭" v-close-popup />
+        <q-btn flat round dense icon="close" aria-label="关闭" :disable="uploading" v-close-popup />
       </q-card-section>
       <q-separator />
 
-      <q-card-section v-if="!job" class="upload-panel">
+      <q-form v-if="compact" @submit.prevent="transferArchive">
+        <q-card-section class="q-gutter-y-md">
+          <div class="text-body2">
+            <template v-if="exporting">导出全部{{ category }}的表单设置，不含订阅进度和历史。请妥善保存密码，导入时需要使用。</template>
+            <template v-else>从 .ntrss 文件新增{{ category }}，不恢复进度，也不覆盖已有订阅。只导入可信来源的文件。</template>
+          </div>
+          <q-file v-if="!exporting" v-model="file" outlined clearable accept=".ntrss" label="选择订阅文件"
+            :disable="uploading" :rules="[validateArchiveFile]"
+            hide-bottom-space @rejected="archiveError = '请选择 .ntrss 文件'" @update:model-value="archiveError = ''" />
+          <q-input v-model="password" outlined type="password" :label="exporting ? '设置文件密码' : '文件密码'"
+            :autocomplete="exporting ? 'new-password' : 'current-password'" :disable="uploading" hide-bottom-space
+            :rules="[validatePassword]" @update:model-value="archiveError = ''" />
+          <q-input v-if="exporting" v-model="confirmation" outlined type="password" label="再次输入密码"
+            autocomplete="new-password" :disable="uploading" hide-bottom-space
+            :rules="[validateConfirmation]" />
+          <div v-if="archiveError" class="text-negative" role="alert">{{ archiveError }}</div>
+        </q-card-section>
+        <q-card-actions align="right" class="q-pa-md">
+          <q-btn flat label="取消" :disable="uploading" v-close-popup />
+          <q-btn unelevated color="primary" type="submit" :loading="uploading" :label="exporting ? '加密导出' : '开始导入'" />
+        </q-card-actions>
+      </q-form>
+      <q-card-section v-else-if="!job" class="upload-panel">
         <div class="text-body2 text-secondary q-mb-md">请先下载模板并填写数据；标题为必填项，电视剧的季号、筛选条件等均可按需填写。</div>
         <q-file v-model="file" outlined accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" label="选择 Excel 文件" clearable>
           <template #prepend><q-icon name="upload_file" /></template>
@@ -189,7 +257,7 @@ onBeforeUnmount(clearPolling)
       </q-card-section>
 
       <template v-else>
-        <q-card-section class="progress-panel">
+        <q-card-section class="progress-panel" role="status">
           <div class="row items-center q-gutter-md">
             <div class="text-body1">已解析并导入 {{ job.processed }} / {{ job.total }} 行</div>
             <q-badge color="positive" :label="`成功 ${job.succeeded}`" />
@@ -244,6 +312,7 @@ onBeforeUnmount(clearPolling)
 </template>
 
 <style scoped>
+.archive-dialog { width: min(440px, calc(100vw - 32px)); }
 .import-dialog { width: min(1180px, calc(100vw - 48px)); max-width: none; }
 .upload-panel { min-height: 220px; }
 .progress-panel { padding-bottom: 18px; }

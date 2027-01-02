@@ -23,6 +23,8 @@ const selectedItem = ref<RssMediaItem | null>(null)
 const editRssid = ref<string | number>('')
 const editDialogVisible = ref(false)
 const importDialogVisible = ref(false)
+const archiveImportVisible = ref(false)
+const archiveExportVisible = ref(false)
 const filterRuleMap = ref<Record<string, string>>({})
 
 const title = computed(() => props.type === 'TV' ? '电视剧订阅' : '电影订阅')
@@ -139,6 +141,9 @@ onMounted(() => { void loadFilterRules(); void load() })
           <q-menu><q-list>
             <q-item clickable v-close-popup to="/rss_calendar"><q-item-section>订阅日历</q-item-section></q-item>
             <q-item clickable v-close-popup @click="goHistory"><q-item-section>订阅历史</q-item-section></q-item>
+            <q-separator />
+            <q-item clickable v-close-popup :disable="!items.length" @click="archiveExportVisible = true"><q-item-section>导出订阅</q-item-section></q-item>
+            <q-item clickable v-close-popup @click="archiveImportVisible = true"><q-item-section>导入订阅</q-item-section></q-item>
             <q-item clickable v-close-popup @click="importDialogVisible = true"><q-item-section>Excel 导入</q-item-section></q-item>
           </q-list></q-menu>
         </q-btn>
@@ -221,6 +226,8 @@ onMounted(() => { void loadFilterRules(); void load() })
     </div>
 
     <AddRssMediaDialog v-model="addDialogVisible" :type="type" @success="onSuccess('添加订阅成功')" @error="modal.error($event)" />
+    <RssExcelImportDialog v-model="archiveExportVisible" :type="type" archive="export" />
+    <RssExcelImportDialog v-model="archiveImportVisible" :type="type" archive="import" @completed="load" @error="modal.error($event)" />
     <RssExcelImportDialog v-model="importDialogVisible" :type="type" @completed="load" @error="modal.error($event)" />
     <RssMediaDetailDialog v-model="detailDialogVisible" :item="selectedItem" :refreshing="loading" :type="type" @edit="openEdit" @removed="load" @refreshed="scheduleRefresh" />
     <AddRssMediaDialog v-model="editDialogVisible" :type="type" :rssid="editRssid" @success="onEditSuccess" @error="modal.error($event)" />

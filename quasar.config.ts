@@ -84,6 +84,7 @@ export default defineConfig(() => ({
         changeOrigin: true,
         configure: rewriteSameHostDevProxyOrigin
       },
+      '/rss_archive': { target: FLASK_TARGET, changeOrigin: true, configure: rewriteSameHostDevProxyOrigin },
       '/rss_import_upload': { target: FLASK_TARGET, changeOrigin: true },
       '/rss_import_template': { target: FLASK_TARGET, changeOrigin: true },
       '/rss_import_errors': { target: FLASK_TARGET, changeOrigin: true },
