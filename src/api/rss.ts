@@ -391,16 +391,15 @@ export function downloadRssImportErrors(jobId: string): Promise<Blob> {
   return downloadBlob(`/rss_import_errors/${encodeURIComponent(jobId)}.xlsx`)
 }
 
-function archiveForm(type: RssType, password: string, operation: 'export' | 'import') {
+function archiveForm(type: RssType, operation: 'export' | 'import') {
   const form = new FormData()
   form.set('type', type)
-  form.set('password', password)
   form.set('operation', operation)
   return form
 }
 
-export async function exportRssArchive(type: RssType, password: string): Promise<Blob> {
-  const { data } = await instance.post<Blob>('/rss_archive', archiveForm(type, password, 'export'), { responseType: 'blob' })
+export async function exportRssArchive(type: RssType): Promise<Blob> {
+  const { data } = await instance.post<Blob>('/rss_archive', archiveForm(type, 'export'), { responseType: 'blob' })
   if (data.type.includes('application/json')) {
     throw new Error(JSON.parse(await data.text()).msg || '导出订阅失败')
   }
@@ -408,8 +407,8 @@ export async function exportRssArchive(type: RssType, password: string): Promise
   return data
 }
 
-export async function importRssArchive(type: RssType, password: string, file: File): Promise<RssImportJob> {
-  const form = archiveForm(type, password, 'import')
+export async function importRssArchive(type: RssType, file: File): Promise<RssImportJob> {
+  const form = archiveForm(type, 'import')
   form.set('file', file)
   const { data } = await instance.post<{ code: number; msg?: string; job?: RssImportJob }>('/rss_archive', form)
   if (data.code !== 0 || !data.job) throw new Error(data.msg || '导入订阅失败')

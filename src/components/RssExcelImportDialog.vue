@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { QTableColumn } from 'quasar'
 import {
-  exportRssArchive,
   importRssArchive,
   downloadRssImportErrors,
   downloadRssImportTemplate,
@@ -16,7 +15,7 @@ import {
   type RssType
 } from '@/api/rss'
 
-const props = defineProps<{ modelValue: boolean; type: RssType; archive?: 'export' | 'import' }>()
+const props = defineProps<{ modelValue: boolean; type: RssType; archive?: boolean }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void; (e: 'completed'): void; (e: 'error', message: string): void }>()
 
 const visible = computed({ get: () => props.modelValue, set: (value) => emit('update:modelValue', value) })
@@ -29,13 +28,10 @@ const pollTimer = ref<ReturnType<typeof setTimeout> | null>(null)
 const editingRow = ref<RssImportRow | null>(null)
 const editor = reactive<RssImportValues>({ name: '' })
 
-const password = ref('')
-const confirmation = ref('')
 const archiveError = ref('')
-const exporting = computed(() => props.archive === 'export')
 const compact = computed(() => !!props.archive && !job.value)
 const category = computed(() => props.type === 'TV' ? '电视剧订阅' : '电影订阅')
-const title = computed(() => props.archive ? (exporting.value ? '导出' : '导入') + category.value : category.value + ' Excel 导入')
+const title = computed(() => props.archive ? '导入' + category.value : category.value + ' Excel 导入')
 const progress = computed(() => job.value?.total ? Math.round(job.value.processed * 100 / job.value.total) : 0)
 const failedRows = computed(() => job.value?.rows.filter((row) => row.status === 'failed') || [])
 const columns: QTableColumn[] = [
@@ -80,29 +76,14 @@ function validateArchiveFile(value: File | null) {
   return value.size <= 14 * 1024 ** 2 || '文件不能超过 14 MB'
 }
 
-function validatePassword(value: string) {
-  return !!value.trim() || '请输入文件密码'
-}
-
-function validateConfirmation(value: string) {
-  return value === password.value || '两次输入的密码不一致'
-}
-
 async function transferArchive() {
-  if (uploading.value) return
+  if (!file.value || uploading.value) return
   archiveError.value = ''
   uploading.value = true
   try {
-    if (exporting.value) {
-      const blob = await exportRssArchive(props.type, password.value)
-      download(blob, category.value + '.ntrss')
-      visible.value = false
-    } else if (file.value) {
-      applyJob(await importRssArchive(props.type, password.value, file.value))
-      password.value = ''
-      file.value = null
-      if (job.value?.state === 'running') void poll()
-    }
+    applyJob(await importRssArchive(props.type, file.value))
+    file.value = null
+    if (job.value?.state === 'running') void poll()
   } catch (error) {
     archiveError.value = error instanceof Error ? error.message : '订阅文件处理失败'
   } finally {
@@ -203,7 +184,7 @@ async function retryRows(rows: RssImportRow[]) {
 watch(visible, (open) => {
   if (!open) {
     clearPolling()
-    password.value = confirmation.value = archiveError.value = ''
+    archiveError.value = ''
     if (props.archive) file.value = null
   } else if (job.value?.state === 'completed') {
     job.value = null
@@ -226,23 +207,16 @@ onBeforeUnmount(clearPolling)
       <q-form v-if="compact" @submit.prevent="transferArchive">
         <q-card-section class="q-gutter-y-md">
           <div class="text-body2">
-            <template v-if="exporting">导出全部{{ category }}的表单设置，不含订阅进度和历史。请妥善保存密码，导入时需要使用。</template>
-            <template v-else>从 .ntrss 文件新增{{ category }}，不恢复进度，也不覆盖已有订阅。只导入可信来源的文件。</template>
+            从 .ntrss 文件新增{{ category }}，不恢复进度，也不覆盖已有订阅。请只导入可信来源的文件。
           </div>
-          <q-file v-if="!exporting" v-model="file" outlined clearable accept=".ntrss" label="选择订阅文件"
+          <q-file v-model="file" outlined clearable accept=".ntrss" label="选择订阅文件"
             :disable="uploading" :rules="[validateArchiveFile]"
             hide-bottom-space @rejected="archiveError = '请选择 .ntrss 文件'" @update:model-value="archiveError = ''" />
-          <q-input v-model="password" outlined type="password" :label="exporting ? '设置文件密码' : '文件密码'"
-            :autocomplete="exporting ? 'new-password' : 'current-password'" :disable="uploading" hide-bottom-space
-            :rules="[validatePassword]" @update:model-value="archiveError = ''" />
-          <q-input v-if="exporting" v-model="confirmation" outlined type="password" label="再次输入密码"
-            autocomplete="new-password" :disable="uploading" hide-bottom-space
-            :rules="[validateConfirmation]" />
           <div v-if="archiveError" class="text-negative" role="alert">{{ archiveError }}</div>
         </q-card-section>
         <q-card-actions align="right" class="q-pa-md">
           <q-btn flat label="取消" :disable="uploading" v-close-popup />
-          <q-btn unelevated color="primary" type="submit" :loading="uploading" :label="exporting ? '加密导出' : '开始导入'" />
+          <q-btn unelevated color="primary" type="submit" :loading="uploading" label="开始导入" />
         </q-card-actions>
       </q-form>
       <q-card-section v-else-if="!job" class="upload-panel">

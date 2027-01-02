@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { exportFile } from 'quasar'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import AddRssMediaDialog from '@/components/AddRssMediaDialog.vue'
@@ -8,7 +9,7 @@ import RssMediaDetailDialog from '@/components/RssMediaDetailDialog.vue'
 import PosterPreview from './PosterPreview.vue'
 import { useModalStore } from '@/stores/modal'
 import { doAction } from '@/api'
-import { getMovieRssList, getTvRssList, type RssMediaItem, type RssType } from '@/api/rss'
+import { exportRssArchive, getMovieRssList, getTvRssList, type RssMediaItem, type RssType } from '@/api/rss'
 
 const props = defineProps<{ type: RssType }>()
 const router = useRouter()
@@ -24,7 +25,7 @@ const editRssid = ref<string | number>('')
 const editDialogVisible = ref(false)
 const importDialogVisible = ref(false)
 const archiveImportVisible = ref(false)
-const archiveExportVisible = ref(false)
+const exporting = ref(false)
 const filterRuleMap = ref<Record<string, string>>({})
 
 const title = computed(() => props.type === 'TV' ? '电视剧订阅' : '电影订阅')
@@ -121,6 +122,20 @@ function progressOf(item: RssMediaItem) {
   return Math.max(0, Math.min(100, Math.round(((item.total - (item.lack || 0)) * 100) / item.total)))
 }
 
+async function exportSubscriptions() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const blob = await exportRssArchive(props.type)
+    const result = exportFile(title.value + '.ntrss', blob, 'application/octet-stream')
+    if (result !== true) throw new Error('无法下载订阅文件')
+  } catch (error) {
+    modal.error(error instanceof Error ? error.message : '导出订阅失败')
+  } finally {
+    exporting.value = false
+  }
+}
+
 function openDetail(item: RssMediaItem) { selectedItem.value = item; detailDialogVisible.value = true }
 function openEdit(id: string | number) { editRssid.value = id; editDialogVisible.value = true }
 function goHistory() { void router.push({ path: '/rss_history', query: { t: props.type } }) }
@@ -142,7 +157,7 @@ onMounted(() => { void loadFilterRules(); void load() })
             <q-item clickable v-close-popup to="/rss_calendar"><q-item-section>订阅日历</q-item-section></q-item>
             <q-item clickable v-close-popup @click="goHistory"><q-item-section>订阅历史</q-item-section></q-item>
             <q-separator />
-            <q-item clickable v-close-popup :disable="!items.length" @click="archiveExportVisible = true"><q-item-section>导出订阅</q-item-section></q-item>
+            <q-item clickable v-close-popup :disable="!items.length || exporting" @click="exportSubscriptions"><q-item-section>导出全部订阅</q-item-section></q-item>
             <q-item clickable v-close-popup @click="archiveImportVisible = true"><q-item-section>导入订阅</q-item-section></q-item>
             <q-item clickable v-close-popup @click="importDialogVisible = true"><q-item-section>Excel 导入</q-item-section></q-item>
           </q-list></q-menu>
@@ -226,8 +241,7 @@ onMounted(() => { void loadFilterRules(); void load() })
     </div>
 
     <AddRssMediaDialog v-model="addDialogVisible" :type="type" @success="onSuccess('添加订阅成功')" @error="modal.error($event)" />
-    <RssExcelImportDialog v-model="archiveExportVisible" :type="type" archive="export" />
-    <RssExcelImportDialog v-model="archiveImportVisible" :type="type" archive="import" @completed="load" @error="modal.error($event)" />
+    <RssExcelImportDialog v-model="archiveImportVisible" :type="type" archive @completed="load" @error="modal.error($event)" />
     <RssExcelImportDialog v-model="importDialogVisible" :type="type" @completed="load" @error="modal.error($event)" />
     <RssMediaDetailDialog v-model="detailDialogVisible" :item="selectedItem" :refreshing="loading" :type="type" @edit="openEdit" @removed="load" @refreshed="scheduleRefresh" />
     <AddRssMediaDialog v-model="editDialogVisible" :type="type" :rssid="editRssid" @success="onEditSuccess" @error="modal.error($event)" />
