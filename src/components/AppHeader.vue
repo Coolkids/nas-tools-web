@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useRoute, useRouter } from 'vue-router'
+import { command, summary, stale, useAlertPoll, type Summary } from '@/api/alerts'
 import { logout } from '@/api/auth'
 import { doAction } from '@/api'
 import { useModalStore } from '@/stores/modal'
@@ -16,6 +17,17 @@ const $q = useQuasar()
 const route = useRoute()
 const router = useRouter()
 const modal = useModalStore()
+const admin = ref(false)
+const badge = computed(() => {
+  if (!summary.value) return '?'
+  const count = summary.value.active_count
+  return count > 99 ? '99+' : count || (stale.value ? '?' : '')
+})
+const label = computed(() => '告警中心，' + (summary.value ? summary.value.active_count + ' 条活动告警' : '数量未知') + (stale.value ? '，状态未更新' : ''))
+useAlertPoll(() => admin.value && route.name !== 'alerts' ? 'summary' : '', async () => {
+  const result = await command<Summary>('get_alert_summary')
+  return () => { summary.value = result }
+}, () => {})
 const appVersion = ref('')
 const messageCenterVisible = ref(false)
 const realTimeLogsVisible = ref(false)
@@ -25,7 +37,8 @@ const isDark = computed(() => $q.dark.isActive)
 
 onMounted(async () => {
   try {
-    const res = await doAction<{ code: number; version: string }>('version')
+    const res = await doAction<{ code: number; version: string; can_view_alerts: boolean }>('version')
+    admin.value = res.can_view_alerts === true
     if (res.code === 0 && res.version) appVersion.value = res.version
   } catch {
     // 版本信息不应阻塞应用外壳
@@ -50,6 +63,8 @@ async function handleLogout() {
   } catch {
     // 无论后端是否响应，都结束当前本地会话视图
   }
+  admin.value = false
+  summary.value = undefined
   router.replace('/login')
 }
 </script>
@@ -79,8 +94,13 @@ async function handleLogout() {
 
     <q-space />
 
-    <q-btn flat round :icon="isDark ? 'light_mode' : 'dark_mode'" :aria-label="$q.dark.mode === 'auto' ? '切换浅色主题' : isDark ? '跟随系统主题' : '切换深色主题'" @click="toggleTheme" />
+    <q-btn v-if="!mobile" flat round :icon="isDark ? 'light_mode' : 'dark_mode'" :aria-label="$q.dark.mode === 'auto' ? '切换浅色主题' : isDark ? '跟随系统主题' : '切换深色主题'" @click="toggleTheme" />
     <q-btn flat round icon="notifications_none" aria-label="消息中心" @click="messageCenterVisible = true" />
+    <q-btn v-if="admin" flat round icon="warning_amber" :aria-label="label" to="/alerts">
+      <q-badge v-if="badge" floating rounded :color="summary?.error_count ? 'negative' : 'orange-9'" :label="badge" />
+      <q-tooltip>{{ label }}</q-tooltip>
+      <span v-if="stale" class="stale" aria-hidden="true">!</span>
+    </q-btn>
     <q-btn flat round class="toolbar-logs-btn" icon="terminal" aria-label="实时日志" @click="realTimeLogsVisible = true" />
 
     <q-btn flat no-caps class="account-trigger" aria-label="打开账号菜单">
@@ -90,6 +110,10 @@ async function handleLogout() {
       <q-menu anchor="bottom right" self="top right" :offset="[0, 8]">
         <q-list style="min-width: 190px" padding>
           <q-item-label header>账号与工具</q-item-label>
+          <q-item v-if="mobile" v-close-popup clickable @click="toggleTheme">
+            <q-item-section avatar><q-icon name="contrast" /></q-item-section>
+            <q-item-section>{{ $q.dark.mode === 'auto' ? '切换浅色主题' : isDark ? '跟随系统主题' : '切换深色主题' }}</q-item-section>
+          </q-item>
           <q-item v-close-popup clickable @click="messageCenterVisible = true">
             <q-item-section avatar><q-icon name="notifications" /></q-item-section>
             <q-item-section>消息中心</q-item-section>
@@ -124,6 +148,7 @@ async function handleLogout() {
 
 <style scoped>
 .app-toolbar { min-height: 64px; padding: 0 20px; gap: 4px; }
+.stale { position: absolute; left: 0; bottom: 0; font-weight: bold; color: var(--q-negative); }
 .toolbar-menu-btn { display: none; }
 .app-brand { gap: 10px; color: var(--text-primary); font-weight: 700; }
 .app-brand-name { font-size: 17px; letter-spacing: .2px; }
@@ -141,6 +166,8 @@ async function handleLogout() {
   .app-brand-name, .account-label, .account-trigger > .q-icon { display: none; }
   .toolbar-title { display: block; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .app-header-search { display: none; }
-  .toolbar-logs-btn { display: none; }
+  .app-toolbar { gap: 0; padding-inline: 4px; }
+  .toolbar-title { min-width: 0; margin-left: 0; }
+  .account-trigger, .app-brand { padding: 4px; margin: 0; }
 }
 </style>

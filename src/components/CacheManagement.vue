@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { type QTableColumn, useQuasar } from 'quasar'
 import StorageStatusCard from '@/components/StorageStatusCard.vue'
 import StorageConnectionSettings from '@/components/StorageConnectionSettings.vue'
@@ -9,13 +9,28 @@ import { formatDuration } from '@/utils/duration'
 import { getRecognitionSettings } from '@/api/recognition'
 import {
   clearSystemCache, getSystemCacheInfo, updateSystemCacheTtl,
-  type CacheBackendStatus, type SystemCache
+  type CacheSnapshot, type SystemCache
 } from '@/api/cache'
 import { useModalStore } from '@/stores/modal'
 
+const props = defineProps<{ inactive?: boolean }>()
 const modal = useModalStore()
 const $q = useQuasar()
-const caches = ref<SystemCache[]>([])
+const snapshot = ref<CacheSnapshot>()
+const caches = computed(() => snapshot.value?.caches ?? [])
+const backend = computed(() => snapshot.value?.backend)
+const cooldown = ref(0)
+let countdown: number | undefined
+
+function updateCooldown(seconds: number) {
+  window.clearInterval(countdown)
+  cooldown.value = seconds
+  if (seconds > 0) {
+    countdown = window.setInterval(() => {
+      if (--cooldown.value <= 0) window.clearInterval(countdown)
+    }, 1000)
+  }
+}
 const loading = ref(false)
 const initialLoading = ref(true)
 const clearing = ref('')
@@ -29,15 +44,40 @@ const ttlConflict = ref(false)
 const ttlSaving = ref(false)
 const ttlError = ref('')
 const error = ref('')
-const backend = ref<CacheBackendStatus | null>(null)
 const search = ref('')
 const cacheType = ref('all')
-const total = computed(() => caches.value.reduce((count, cache) => count + cache.entries, 0))
-const missingMemoryStats = computed(() => caches.value.some((cache) => !hasMemoryStats(cache)))
-const totalMemory = computed(() => missingMemoryStats.value || !caches.value.length
-  ? null
-  : caches.value.reduce((bytes, cache) => bytes + cache.memory_bytes!, 0))
-const latestStatsAt = computed(() => Math.max(0, ...caches.value.map((cache) => Number(cache.stats_at || 0))))
+const total = computed(() => entryCount(caches.value))
+const missing = computed(() => snapshot.value?.missing_count ?? 0)
+const totalMemory = computed(() => snapshot.value?.known_memory_bytes ?? null)
+const latestStatsAt = computed(() => snapshot.value?.stats_at)
+const memoryLabel = computed(() => latestStatsAt.value && missing.value ? '已统计内存' : '应用缓存内存')
+const reasons: Record<string, string> = {
+  loading: '统计中', permission: '当前账号缺少内存统计权限', command: '内存命令执行失败',
+  no_sample: '未采到样本', timeout: '统计超时', budget: '扫描超出内存预算', unavailable: '统计暂不可用'
+}
+const notice = computed(() => {
+  const data = snapshot.value
+  if (!data) return ''
+  if (data.snapshot_state === 'loading') return '正在统计应用缓存…'
+  if (data.stats_error) return (reasons[data.stats_error] || '统计失败') + (data.stats_at ? '，上次统计已过期' : '')
+  if (data.snapshot_state === 'stale') return '上次统计已过期，正在更新…'
+  if (data.missing_count) {
+    const denied = data.caches.some(row => row.memory_reason === 'permission')
+    return (denied ? '当前账号缺少内存统计权限。' : '') + `缺少 ${data.missing_count} 项内存数据，仅显示已统计小计。`
+  }
+  return total.value === 0 ? '暂无缓存' : ''
+})
+
+function entryCount(rows: SystemCache[]) {
+  return rows.length && rows.every(row => typeof row.entries === 'number')
+    ? rows.reduce((sum, row) => sum + row.entries!, 0) : null
+}
+
+function memoryText(row: SystemCache) {
+  if (hasMemoryStats(row)) return (row.memory_bytes ? '约 ' : '') + formatBytes(row.memory_bytes)
+  return '— ' + (reasons[row.memory_reason || ''] || '暂不可用')
+}
+
 const groupNames = {
   '媒体识别与 AI': ['recognition_parse', 'recognition_identity', 'recognition_search', 'recognition_detail', 'recognition_episode', 'tmdb_metadata'],
   'TMDB 榜单': ['TmdbHotMoviesCache', 'TmdbHotTvsCache', 'TmdbNewMoviesCache', 'TmdbNewTvsCache', 'TmdbUpcomingMoviesCache', 'TmdbTrendingCache', 'tmdb_discover'],
@@ -65,9 +105,13 @@ const filteredCaches = computed(() => caches.value.filter((cache) => {
 const groups = computed(() => [...Object.keys(groupNames), '其他缓存'].flatMap(label => {
   const rows = filteredCaches.value.filter(cache => (groupByName.get(cache.name) ?? '其他缓存') === label)
   if (!rows.length) return []
-  const entries = rows.reduce((sum, cache) => sum + cache.entries, 0)
-  const memory = rows.every(hasMemoryStats) ? rows.reduce((sum, cache) => sum + cache.memory_bytes!, 0) : null
-  return [{ label, rows, entries, memory }]
+  const entries = entryCount(rows)
+  const known = rows.filter(hasMemoryStats)
+  const subtotal = known.reduce((sum, row) => sum + row.memory_bytes!, 0)
+  const absent = rows.length - known.length
+  const memory = absent && !subtotal ? null : subtotal
+  const share = !missing.value && totalMemory.value ? subtotal / totalMemory.value : null
+  return [{ label, rows, entries, memory, absent, share }]
 }))
 const columns: QTableColumn<SystemCache>[] = [
   { name: 'label', label: '缓存类型', field: 'label', align: 'left' },
@@ -141,20 +185,42 @@ async function saveTtl() {
   }
 }
 
-async function refresh() {
-  loading.value = true
-  error.value = ''
+let timer: number | undefined
+let requestId = 0
+let retryDelay = 15000
+
+async function refresh(force = false, silent = false) {
+  window.clearTimeout(timer)
+  const id = ++requestId
+  loading.value = !silent
+  let delay = 15000
   try {
-    const result = await getSystemCacheInfo()
+    const result = await getSystemCacheInfo(force)
+    if (id !== requestId) return
     if (result.code !== 0) throw new Error(result.msg || '加载缓存信息失败')
-    caches.value = result.caches
-    backend.value = result.backend || null
+    error.value = ''
+    snapshot.value = result
+    updateCooldown(result.refresh_after_seconds ?? 0)
+    retryDelay = 15000
+    if (result.stats_refreshing) delay = 1500
+    else if (result.stats_error) delay = 30000
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '加载缓存信息失败'
+    if (id !== requestId) return
+    error.value = (cause instanceof Error ? cause.message : '加载缓存信息失败') + (snapshot.value ? '，上次统计已过期' : '')
+    delay = retryDelay
+    retryDelay = Math.min(retryDelay * 2, 120000)
   } finally {
-    loading.value = false
-    initialLoading.value = false
+    if (id === requestId) {
+      loading.value = false
+      initialLoading.value = false
+      if (!document.hidden && !props.inactive) timer = window.setTimeout(() => refresh(false, true), delay)
+    }
   }
+}
+
+function visibilityChanged() {
+  window.clearTimeout(timer)
+  if (!document.hidden && !props.inactive) void refresh(false, true)
 }
 
 async function clear(name: string, label: string) {
@@ -180,18 +246,30 @@ async function confirmLeave() {
   return true
 }
 
-onMounted(refresh)
+watch(() => props.inactive, visibilityChanged)
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', visibilityChanged)
+  if (!document.hidden && !props.inactive) void refresh()
+})
+onBeforeUnmount(() => {
+  requestId++
+  window.clearInterval(countdown)
+  window.clearTimeout(timer)
+  document.removeEventListener('visibilitychange', visibilityChanged)
+})
 defineExpose({ refresh, confirmLeave })
 </script>
 
 <template>
   <section class="cache-management q-mb-lg">
     <div class="row items-center q-gutter-sm q-mb-md">
-      <div class="text-subtitle1">系统缓存 · {{ backend ? total : '暂不可用' }} 条</div>
-      <div class="text-caption text-secondary">{{ totalMemory === null ? '合计内存暂不可用' : `合计内存约 ${formatBytes(totalMemory)}` }}</div>
+      <div class="text-subtitle1">系统缓存 · {{ total ?? '—' }} 条</div>
+      <div class="text-caption text-secondary">{{ memoryLabel }} {{ formatBytes(totalMemory) }}</div>
       <div v-if="loading && !initialLoading" class="text-caption text-secondary" role="status" aria-live="polite">更新中，保留上次统计</div>
       <q-space />
-      <q-btn flat color="primary" icon="refresh" label="刷新统计" :loading="loading" :disable="Boolean(clearing)" @click="refresh" />
+      <q-btn flat color="primary" icon="refresh" :label="cooldown ? `重新统计（${cooldown}s）` : '重新统计'"
+        :loading="loading || snapshot?.stats_refreshing" :disable="Boolean(clearing) || cooldown > 0" @click="refresh(true)" />
     </div>
     <div v-if="initialLoading" class="cache-loading-skeleton" role="status" aria-live="polite" aria-label="正在加载缓存状态" aria-busy="true">
       <div class="cache-metrics">
@@ -202,24 +280,24 @@ defineExpose({ refresh, confirmLeave })
     <template v-else>
     <StorageStatusCard class="cache-status-card q-mb-md"
       title="Valkey" :subtitle="backend?.mode === 'internal' ? '容器内置服务' : backend ? '外部服务' : '连接状态暂不可用'"
-      :status="error ? 'error' : backend ? 'ok' : 'unknown'" :status-label="error ? '刷新失败' : backend ? '连接正常' : '暂不可用'" icon="storage">
+      :status="error ? 'error' : latestStatsAt && !snapshot?.stats_error ? 'ok' : 'unknown'" :status-label="error ? '刷新失败' : latestStatsAt && !snapshot?.stats_error ? '最近统计成功' : '连接状态未知'" icon="storage">
       <template #details>
         <div v-if="backend" class="cache-status-details">
           <span>{{ backend.host }}:{{ backend.port }} · DB {{ backend.db }}</span>
           <span>{{ backend.tls ? '已启用 TLS' : '未启用 TLS' }}</span>
         </div>
       </template>
-      <template #notice><StorageConnectionSettings kind="valkey" @changed="refresh" /></template>
+      <template #notice><StorageConnectionSettings kind="valkey" @changed="refresh()" /></template>
     </StorageStatusCard>
     <div v-if="backend" class="cache-metrics q-mb-md">
-      <q-card flat bordered class="cache-metric"><span>有效条数</span><strong>{{ total.toLocaleString() }}</strong><small>当前活动命名空间</small></q-card>
-      <q-card flat bordered class="cache-metric"><span>内存估算</span><strong>{{ formatBytes(totalMemory) }}</strong></q-card>
+      <q-card flat bordered class="cache-metric"><span>有效条数</span><strong>{{ total?.toLocaleString() ?? '—' }}</strong><small>当前活动命名空间</small></q-card>
+      <q-card flat bordered class="cache-metric"><span>{{ memoryLabel }}（估算）</span><strong>{{ formatBytes(totalMemory) }}</strong><small>仅含当前应用登记的缓存</small></q-card>
       <q-card flat bordered class="cache-metric"><span>缓存分组</span><strong>{{ groups.length }}</strong><small>按当前筛选统计</small></q-card>
       <q-card flat bordered class="cache-metric"><span>最近统计</span><strong>{{ latestStatsAt ? new Date(latestStatsAt * 1000).toLocaleTimeString() : '暂不可用' }}</strong><small>{{ latestStatsAt ? new Date(latestStatsAt * 1000).toLocaleDateString() : '统计时间未知' }}</small></q-card>
     </div>
     <div class="text-caption text-secondary q-mb-md">展开分组，可单独设置每项缓存的有效期或清理该项。</div>
     <q-banner v-if="error" role="alert" class="bg-negative text-white q-mb-md" rounded>{{ error }}</q-banner>
-    <q-banner v-if="missingMemoryStats" class="bg-warning text-white q-mb-md" rounded>{{ backend ? '部分缓存未提供内存统计；远程模式请检查服务端 MEMORY USAGE 权限。' : '当前接口未提供完整的内存统计，请重启后端后刷新。' }}</q-banner>
+    <q-banner v-if="notice && !error" role="status" class="q-mb-md" :class="snapshot?.stats_error || snapshot?.snapshot_state === 'partial' ? 'bg-warning text-dark' : 'bg-transparent'" rounded>{{ notice }}</q-banner>
     <div class="cache-filters q-mb-sm">
       <q-input v-model="search" outlined dense clearable label="搜索缓存名称" class="cache-search"><template #prepend><q-icon name="search" /></template></q-input>
       <q-select v-model="cacheType" outlined dense emit-value map-options label="类型筛选" class="cache-type-filter" :options="[
@@ -230,20 +308,27 @@ defineExpose({ refresh, confirmLeave })
       <details v-for="group in groups" :key="group.label" :open="filtering">
         <summary>
           <span class="cache-group-title">{{ group.label }} <small>{{ group.rows.length }} 项</small></span>
-          <span class="cache-group-count">{{ group.entries }} 条</span>
-          <span class="cache-group-memory">{{ group.memory === null ? '内存未知' : '约 ' + formatBytes(group.memory) }}</span>
+          <span class="cache-group-count">{{ group.entries ?? '—' }} 条</span>
+          <span class="cache-group-memory">
+            {{ group.absent && group.entries !== null ? '已统计 ' : '' }}{{ formatBytes(group.memory) }}
+            <small v-if="group.absent && group.entries !== null">（缺 {{ group.absent }} 项）</small>
+            <template v-else-if="group.share !== null">
+              {{ (group.share * 100).toFixed(1) }}%
+              <q-linear-progress rounded size="4px" class="q-mt-xs" :value="group.share" />
+            </template>
+          </span>
           <q-icon name="expand_more" size="20px" aria-hidden="true" />
         </summary>
         <q-table flat :rows="group.rows" :columns="columns" row-key="name" :loading="loading" :grid="$q.screen.lt.sm" :pagination="{ rowsPerPage: 0, sortBy: 'entries', descending: true }" hide-pagination no-data-label="暂无符合条件的缓存" wrap-cells>
           <template #item="props">
             <q-card flat bordered class="cache-card q-ma-xs">
               <q-card-section class="row items-start no-wrap q-pb-sm">
-                <div class="col"><div class="text-subtitle2 row items-center q-gutter-x-sm q-gutter-y-xs"><span>{{ props.row.label }}</span><CacheHotRefreshBadge :status="props.row.hot_refresh" /></div><div v-if="props.row.description" class="text-caption text-secondary">{{ props.row.description }}</div><div class="text-caption text-secondary">{{ props.row.entries }} 条有效缓存<span v-if="props.row.max_entries === 1"> · 上限 1 条</span></div></div>
+                <div class="col"><div class="text-subtitle2 row items-center q-gutter-x-sm q-gutter-y-xs"><span>{{ props.row.label }}</span><CacheHotRefreshBadge :status="props.row.hot_refresh" /></div><div v-if="props.row.description" class="text-caption text-secondary">{{ props.row.description }}</div><div class="text-caption text-secondary">{{ props.row.entries ?? '—' }} 条有效缓存<span v-if="props.row.max_entries === 1"> · 上限 1 条</span></div></div>
                 <q-btn flat dense color="negative" label="清理" :loading="clearing === props.row.name" :disable="loading || Boolean(clearing)" @click="clear(props.row.name, props.row.label)" />
               </q-card-section>
               <q-separator />
               <q-card-section class="text-caption cache-card-stats">
-                <div>内存占用{{ props.row.stats_estimated ? '（估算）' : '' }}：{{ formatBytes(props.row.memory_bytes) }}</div>
+                <div>内存占用{{ props.row.stats_estimated ? '（估算）' : '' }}：{{ memoryText(props.row) }}</div>
                 <div v-if="typeof props.row.bytes === 'number'">缓存数据量：{{ formatBytes(props.row.bytes) }}</div>
                 <div>有效期：{{ formatTtl(props.row.ttl_seconds) }}</div>
                 <div>{{ formatTime(props.row.stats_at) }}</div>
@@ -255,11 +340,11 @@ defineExpose({ refresh, confirmLeave })
             <q-td :props="props"><div class="row items-center q-gutter-x-sm q-gutter-y-xs"><span>{{ props.row.label }}</span><CacheHotRefreshBadge :status="props.row.hot_refresh" /></div><div v-if="props.row.description" class="text-caption text-secondary">{{ props.row.description }}</div></q-td>
           </template>
           <template #body-cell-entries="props">
-            <q-td :props="props">{{ props.row.entries }}<q-badge v-if="props.row.max_entries === 1" class="q-ml-sm" color="grey">上限 1 条</q-badge></q-td>
+            <q-td :props="props">{{ props.row.entries ?? '—' }}<q-badge v-if="props.row.max_entries === 1" class="q-ml-sm" color="grey">上限 1 条</q-badge></q-td>
           </template>
           <template #body-cell-memory_bytes="props">
             <q-td :props="props">
-              <div>{{ props.row.stats_estimated ? '约 ' : '' }}{{ formatBytes(props.row.memory_bytes) }}</div>
+              <div>{{ memoryText(props.row) }}</div>
               <div v-if="typeof props.row.bytes === 'number'" class="text-caption text-secondary">数据量 {{ formatBytes(props.row.bytes) }}</div>
             </q-td>
           </template>

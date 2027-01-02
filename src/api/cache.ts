@@ -11,7 +11,9 @@ export interface SystemCache {
   label: string
   description?: string
   members?: string[]
-  entries: number
+  entries: number | null
+  memory_reason?: string | null
+  sample_count?: number
   memory_bytes?: number | null
   persistent: boolean
   backend?: string
@@ -34,8 +36,22 @@ export interface CacheBackendStatus {
   tls: boolean
 }
 
-export function getSystemCacheInfo() {
-  return doAction<{ code: number; msg?: string; caches: SystemCache[]; backend?: CacheBackendStatus }>('get_system_cache_info', {})
+export interface CacheSnapshot {
+  code: number
+  msg?: string
+  caches: SystemCache[]
+  backend?: CacheBackendStatus
+  snapshot_state: 'loading' | 'ready' | 'partial' | 'stale' | 'unavailable'
+  stats_refreshing: boolean
+  refresh_after_seconds: number
+  stats_error: string | null
+  stats_at: number | null
+  known_memory_bytes: number | null
+  missing_count: number
+}
+
+export function getSystemCacheInfo(refresh = false) {
+  return doAction<CacheSnapshot>('get_system_cache_info', { refresh })
 }
 
 export function clearSystemCache(name: string) {

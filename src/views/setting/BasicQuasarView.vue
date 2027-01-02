@@ -4,11 +4,13 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vu
 import PageHeader from '@/components/PageHeader.vue'
 import HelpTip from '@/components/HelpTip.vue'
 import CacheManagement from '@/components/CacheManagement.vue'
+import StorageMetrics from '@/components/StorageMetrics.vue'
 import DatabaseManagement from '@/components/DatabaseManagement.vue'
 import RecognitionSettingsPanel from '@/components/recognition/RecognitionSettingsPanel.vue'
 import { useConfigForm } from '@/composables/useConfigForm'
 import { useModalStore } from '@/stores/modal'
 import { doAction } from '@/api'
+import { sessionInfo } from '@/api/auth'
 import { getSystemConfig } from '@/api/config'
 
 type Option = { value: string; label: string }
@@ -52,6 +54,33 @@ const groups = [
 const compact = ref(true)
 const selected = computed(() => groups.find(group => group.id === route.query.tab))
 const current = computed(() => selected.value ?? groups[0]!)
+const storageGroup = computed(() => ['cache', 'database'].includes(current.value.id))
+const metricsVisible = computed(() => storageGroup.value && route.query.view === 'metrics')
+const admin = ref<boolean>()
+const accessError = ref(false)
+async function getAccess() {
+  accessError.value = false
+  try {
+    const result = await sessionInfo()
+    if (result.code !== 0) throw new Error()
+    admin.value = result.admin === true
+  } catch {
+    accessError.value = true
+  }
+}
+watch(storageGroup, active => {
+  if (active && admin.value === undefined) void getAccess()
+}, { immediate: true })
+
+function switchView(view: string) {
+  void router.replace({ query: { ...route.query, view: view === 'metrics' ? view : undefined },
+    state: { fromBasicIndex: Boolean(window.history.state?.fromBasicIndex) } })
+}
+const cacheOpened = ref(false)
+watch([() => current.value.id, metricsVisible], ([id, metrics], previous) => {
+  if (id !== previous?.[0]) cacheOpened.value = false
+  if (id === 'cache' && !metrics) cacheOpened.value = true
+}, { immediate: true })
 const cacheManagement = ref<InstanceType<typeof CacheManagement>>()
 const databaseManagement = ref<InstanceType<typeof DatabaseManagement>>()
 const recognitionSettings = ref<InstanceType<typeof RecognitionSettingsPanel>>()
@@ -229,7 +258,7 @@ watch(() => route.query.tab, () => {
 })
 
 function navigate(tab?: string) {
-  const query = { ...route.query, tab, task: undefined }
+  const query = { ...route.query, tab, task: undefined, view: undefined }
   if (!tab && window.history.state?.fromBasicIndex) router.back()
   else if (compact.value && tab) void router.push({ query, state: { fromBasicIndex: true } })
   else void router.replace({ query, state: { fromBasicIndex: false } })
@@ -439,17 +468,34 @@ onMounted(loadData)
       </nav>
       <section v-if="editing" :key="current.id" class="editor">
         <q-btn v-if="compact" flat no-caps icon="arrow_back" label="基础设置" @click="navigate()" />
-        <header v-if="current.id !== 'database'">
+        <header v-if="current.id !== 'database' && !metricsVisible">
           <h2>{{ current.title }}</h2>
           <p>{{ current.description }}</p>
         </header>
-        <DatabaseManagement v-if="current.id === 'database'" ref="databaseManagement"
-          :task-id="typeof route.query.task === 'string' ? route.query.task : undefined" />
-        <RecognitionSettingsPanel v-else-if="current.id === 'ai'" ref="recognitionSettings" />
-        <template v-else-if="current.id === 'cache'">
-          <CacheManagement ref="cacheManagement" />
-          <RecognitionSettingsPanel ref="recognitionSettings" cache-only class="q-mt-xl" @saved="cacheManagement?.refresh()" />
+        <template v-if="storageGroup">
+          <q-banner v-if="accessError" role="alert">无法确认存储管理权限
+            <q-btn flat color="primary" label="重试" @click="getAccess" />
+          </q-banner>
+          <q-linear-progress v-else-if="admin === undefined" indeterminate />
+          <q-banner v-else-if="!admin" role="alert">仅管理员可以访问存储管理和性能指标。</q-banner>
+          <template v-else>
+            <q-tabs :model-value="metricsVisible ? 'metrics' : 'manage'" align="left" active-color="primary"
+              indicator-color="primary" class="q-mb-md" @update:model-value="switchView">
+              <q-tab name="manage" :label="current.title + '管理'" />
+              <q-tab name="metrics" label="性能指标" />
+            </q-tabs>
+            <StorageMetrics v-if="metricsVisible" :service="current.id === 'cache' ? 'valkey' : 'mongodb'" />
+            <div v-show="!metricsVisible">
+              <DatabaseManagement v-if="current.id === 'database'" ref="databaseManagement" :inactive="metricsVisible"
+                :task-id="typeof route.query.task === 'string' ? route.query.task : undefined" />
+              <template v-else-if="cacheOpened">
+                <CacheManagement ref="cacheManagement" :inactive="metricsVisible" />
+                <RecognitionSettingsPanel ref="recognitionSettings" cache-only class="q-mt-xl" @saved="cacheManagement?.refresh()" />
+              </template>
+            </div>
+          </template>
         </template>
+        <RecognitionSettingsPanel v-else-if="current.id === 'ai'" ref="recognitionSettings" />
         <q-linear-progress v-else-if="loading" indeterminate />
         <div v-else-if="!ready" role="alert">无法加载配置 <q-btn flat color="primary" label="重试" @click="loadData" /></div>
         <form v-else @submit.prevent="saveGroup">

@@ -31,16 +31,19 @@ export async function logout(): Promise<{ code: number; success: boolean }> {
   return resp.data
 }
 
-/** 检查当前是否已登录（调一个轻量 /do 探测） */
+/** 管理员会话来自本地配置，连接故障时不查询业务库的用户列表。 */
+export async function sessionInfo() {
+  // 路由守卫自行处理未登录跳转，避免在守卫内再次发起导航。
+  const form = new URLSearchParams({ cmd: 'version', data: '{}' })
+  const response = await instance.post<{ code: number; can_view_alerts?: boolean }>(
+    `/do?random=${Math.random()}`, form, { timeout: 10000 }
+  )
+  return { code: response.data.code, admin: response.data.can_view_alerts === true }
+}
+
 export async function checkAuth(): Promise<boolean> {
   try {
-    const form = new URLSearchParams()
-    form.append('cmd', 'get_users')
-    form.append('data', '{}')
-    const resp = await instance.post<{ code: number; msg?: string }>(`/do?random=${Math.random()}`, form, {
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
-    })
-    return !(resp.data && resp.data.code === -1 && resp.data.msg === '用户未登录')
+    return (await sessionInfo()).code === 0
   } catch {
     return false
   }

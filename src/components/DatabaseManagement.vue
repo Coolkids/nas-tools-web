@@ -15,7 +15,7 @@ import {
 } from '@/api/database'
 import { useModalStore } from '@/stores/modal'
 
-const props = defineProps<{ taskId?: string }>()
+const props = defineProps<{ taskId?: string; inactive?: boolean }>()
 const modal = useModalStore()
 const $q = useQuasar()
 const route = useRoute()
@@ -408,8 +408,11 @@ async function confirmLeave() {
   return !backupFile.value || Boolean(restoreCheck.value) || await modal.confirm('放弃已选择的备份文件？', '离开数据库管理')
 }
 
+watch(() => props.inactive, inactive => {
+  if (!inactive && initialLoading.value && !loading.value) void refresh()
+})
 onMounted(() => {
-  void refresh()
+  if (!props.inactive) void refresh()
   const jobId = String(route.query.tab === 'database' ? route.query.task || '' : props.taskId || '')
   if (jobId && !pollingJobId.value) void watchJob(jobId)
   elapsedTimer = window.setInterval(() => { now.value = Date.now() }, 1000)
